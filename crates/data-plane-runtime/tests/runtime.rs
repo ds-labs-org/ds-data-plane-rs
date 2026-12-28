@@ -337,6 +337,18 @@ fn the_description_of_the_endpoint() {
     wrong["contract"] = "sha256:00".into();
     assert!(!body.is_valid(&wrong));
 
+    let of_an_asset = ["fake.nested@1".parse().unwrap()];
+    let of_an_asset = operations.only(&of_an_asset).unwrap().describe("Fake", "1");
+    let expected = json!([documents[nested]]);
+    assert_eq!(of_an_asset["x-contreforts-operations"], expected);
+    assert!(
+        !of_an_asset
+            .to_string()
+            .contains(&documents[1 - nested].name)
+    );
+    let unknown = ["fake.nested@2".parse().unwrap()];
+    assert!(operations.only(&unknown).is_err());
+
     let empty = Operations::new().describe("Empty", "1");
     let post = &empty["paths"]["/operations"]["post"];
     let body = &post["requestBody"]["content"]["application/json"]["schema"];

@@ -95,11 +95,13 @@ impl<'a> Running<'a> {
     }
 
     /// What the program prints of itself. Neither a setting nor the tool is given to it.
-    pub async fn describe(subject: &Subject) -> Result<Vec<u8>, String> {
+    /// All its operations if `only` is empty.
+    pub async fn describe(subject: &Subject, only: &[&str]) -> Result<Vec<u8>, String> {
         let (program, first) = subject.command.split_first().ok_or("no command")?;
         let output = Command::new(program)
             .args(first)
             .arg("describe")
+            .args(only)
             .stderr(Stdio::inherit())
             .kill_on_drop(true)
             .output()

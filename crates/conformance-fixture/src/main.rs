@@ -141,9 +141,14 @@ impl Policy for Names {
 async fn main() -> Result<(), Box<dyn Error>> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-    if arguments == ["describe"] {
+    if let ["describe", only @ ..] = &arguments[..] {
         // No setting is read.
-        let description = operations("")?.describe("Conformance", env!("CARGO_PKG_VERSION"));
+        let mut operations = operations("")?;
+        if !only.is_empty() {
+            let only = only.iter().map(|o| o.parse());
+            operations = operations.only(&only.collect::<Result<Vec<_>, _>>()?)?;
+        }
+        let description = operations.describe("Conformance", env!("CARGO_PKG_VERSION"));
         println!("{description:#}");
         return Ok(());
     }

@@ -23,4 +23,4 @@ pub use agreements::{
 };
 pub use call::DataPlane;
 pub use memory::{Memory, MemoryError, RETENTION};
-pub use operations::{Operations, RegistrationError};
+pub use operations::{NotRegistered, Operations, RegistrationError};

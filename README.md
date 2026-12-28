@@ -36,8 +36,9 @@ schemas and the `contract` to send.
 
 **Before anyone has an access,** the program of a data plane prints the description of this endpoint
 (`Operations::describe`): an OpenAPI 3.1 document, with the input of each operation, the answers, and the
-documents of the operations in `x-contreforts-operations`. The deployment pipeline publishes it in the
-catalog. The control plane doesn't call the data plane for it.
+documents of the operations in `x-contreforts-operations`. The deployment pipeline puts
+this document in the catalog, as a text in the entry of each asset, with the operations of this asset only
+(`Operations::only`). The control plane doesn't call the data plane for it.
 
 ## A write
 

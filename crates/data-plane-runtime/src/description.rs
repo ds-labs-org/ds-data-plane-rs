@@ -17,6 +17,9 @@ impl Operations {
     /// Describes `/operations`: how to call it, with the input of each operation, and what it
     /// answers. `title` and `version` are those of the data plane.
     ///
+    /// The entry of an asset in the catalog describes the operations of this asset alone: see
+    /// [`Operations::only`].
+    ///
     /// The program of a data plane prints it, and the deployment pipeline publishes it. It needs
     /// neither the settings nor the network, so it has no address: a caller gets that one with its
     /// access.
