@@ -1,0 +1,22 @@
+[package]
+name = "conformance-fixture"
+description = "A data plane for the conformance test only: the real runtime, a false connector and a false source"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+contreforts-core.workspace = true
+data-plane-runtime.workspace = true
+reqwest.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+data-plane-conformance.workspace = true

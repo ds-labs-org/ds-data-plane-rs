@@ -1,0 +1,273 @@
+//! What the conformance test can't see from outside: the registration, an access that is lost, and
+//! the faults of a connector.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+use contreforts_core::operations::{
+    CallContext, ErrorSpec, Operation, OperationError, OperationMeta,
+};
+use data_plane_runtime::{
+    Access, AgreementSource, Asset, DataPlane, Memory, OperationRef, Operations, Policy,
+    PolicyRequest, Refusal, RegistrationError,
+};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+#[derive(Deserialize, JsonSchema)]
+struct Input {
+    order: Value,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct Output {
+    target: String,
+}
+
+struct Fake {
+    meta: OperationMeta,
+    runs: Arc<AtomicUsize>,
+}
+
+const META: OperationMeta = OperationMeta {
+    errors: &[ErrorSpec {
+        code: "DECLARED",
+        description: "",
+    }],
+    ..OperationMeta::new("fake.write", 1, "use")
+};
+
+#[async_trait::async_trait]
+impl Operation for Fake {
+    type Input = Input;
+    type Output = Output;
+
+    fn meta(&self) -> OperationMeta {
+        self.meta
+    }
+
+    fn target(&self, _: &Input) -> Option<String> {
+        None
+    }
+
+    async fn run(&self, cx: &CallContext, input: Input) -> Result<Output, OperationError> {
+        self.runs.fetch_add(1, Ordering::SeqCst);
+        match input.order.as_str() {
+            Some("panic") => panic!("a fault of the connector"),
+            Some("undeclared") => Err(OperationError::business("OTHER", "text")),
+            _ => Ok(Output {
+                target: cx.target.clone(),
+            }),
+        }
+    }
+}
+
+/// The token is the name of the asset. The caller is always the same.
+struct Source {
+    open: Arc<AtomicBool>,
+}
+
+#[async_trait::async_trait]
+impl AgreementSource for Source {
+    async fn access(&self, token: &str) -> Result<Access, Refusal> {
+        Ok(Access {
+            caller: "engine".into(),
+            asset: Asset {
+                id: format!("urn:{token}"),
+                target: format!("target of {token}"),
+                operations: vec!["fake.write@1".parse().map_err(Refusal::CannotVerify)?],
+            },
+            policy: Value::Null,
+        })
+    }
+}
+
+#[async_trait::async_trait]
+impl Policy for Source {
+    async fn decide(&self, _: PolicyRequest<'_>) -> Result<(), Refusal> {
+        match self.open.load(Ordering::SeqCst) {
+            true => Ok(()),
+            false => Err(Refusal::Policy("closed: a private reason".into())),
+        }
+    }
+}
+
+struct Server {
+    url: String,
+    contract: String,
+    runs: Arc<AtomicUsize>,
+    open: Arc<AtomicBool>,
+    _dir: TempDir,
+}
+
+impl Server {
+    async fn start() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let (runs, open) = (Arc::default(), Arc::new(AtomicBool::new(true)));
+        let mut operations = Operations::new();
+        let fake = |meta| Fake {
+            meta,
+            runs: Arc::clone(&runs),
+        };
+        operations.register(fake(META)).unwrap();
+        // Served, but not of the asset.
+        let other = OperationMeta { version: 2, ..META };
+        operations.register(fake(other)).unwrap();
+        let contract = operations.documents().next().unwrap().contract.clone();
+        let source = || Source { open: open.clone() };
+        let memory = Memory::open(dir.path().join("memory"), &[1; 32]).unwrap();
+        let data_plane = DataPlane::new(operations, source(), source(), memory);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/operations", listener.local_addr().unwrap());
+        tokio::spawn(data_plane.serve(listener, std::future::pending()));
+        Self {
+            url,
+            contract,
+            runs,
+            open,
+            _dir: dir,
+        }
+    }
+
+    async fn call(&self, asset: &str, order: Value) -> (u16, Value) {
+        let body = json!({
+            "operation": "fake.write", "version": 1, "contract": self.contract,
+            "key": "k", "firstTried": chrono::Utc::now(), "input": { "order": order },
+        });
+        self.send(asset, body).await
+    }
+
+    async fn send(&self, asset: &str, body: Value) -> (u16, Value) {
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let request = client.post(&self.url).bearer_auth(asset).json(&body);
+        let response = request.send().await.unwrap();
+        (response.status().as_u16(), response.json().await.unwrap())
+    }
+
+    fn runs(&self) -> usize {
+        self.runs.load(Ordering::SeqCst)
+    }
+}
+
+#[tokio::test]
+async fn a_caller_who_lost_the_access_does_not_get_the_old_answer() {
+    let server = Server::start().await;
+    let (_, done) = server.call("a", json!(1)).await;
+    assert_eq!(done["output"]["target"], "target of a");
+    server.open.store(false, Ordering::SeqCst);
+    let (status, refused) = server.call("a", json!(1)).await;
+    assert_eq!((status, &refused["code"]), (403, &json!("policy-refused")));
+    assert!(!refused.to_string().contains("private reason"));
+    server.open.store(true, Ordering::SeqCst);
+    let (_, repeated) = server.call("a", json!(1)).await;
+    assert_eq!(repeated["repeated"], true);
+}
+
+#[tokio::test]
+async fn a_key_is_not_shared_by_two_assets() {
+    let server = Server::start().await;
+    server.call("a", json!(1)).await;
+    // The input names no target, so only the asset differs.
+    let (_, refused) = server.call("b", json!(1)).await;
+    assert_eq!(refused["code"], "key-reused");
+}
+
+#[tokio::test]
+async fn two_large_numbers_are_two_inputs() {
+    let server = Server::start().await;
+    server.call("a", json!(9_007_199_254_740_992_u64)).await;
+    let (_, refused) = server.call("a", json!(9_007_199_254_740_993_u64)).await;
+    assert_eq!(refused["code"], "key-reused");
+}
+
+#[tokio::test]
+async fn an_operation_that_panics_has_an_unknown_outcome() {
+    let server = Server::start().await;
+    for _ in 0..2 {
+        let (status, unknown) = server.call("a", json!("panic")).await;
+        assert_eq!((status, &unknown["code"]), (504, &json!("outcome-unknown")));
+    }
+    assert_eq!(server.runs(), 1);
+}
+
+#[tokio::test]
+async fn an_undeclared_code_is_not_given_as_a_business_error() {
+    let server = Server::start().await;
+    for _ in 0..2 {
+        let (_, refused) = server.call("a", json!("undeclared")).await;
+        assert_eq!(refused["code"], "tool-unavailable");
+        assert_eq!(refused["outcome"], "not-done");
+    }
+    assert_eq!(server.runs(), 2);
+}
+
+#[tokio::test]
+async fn a_version_of_another_asset_is_not_shown() {
+    let server = Server::start().await;
+    let body = json!({
+        "operation": "fake.write", "version": 2, "contract": "x",
+        "key": "k", "firstTried": chrono::Utc::now(), "input": {},
+    });
+    let (_, refused) = server.send("a", body).await;
+    assert_eq!(refused["code"], "version-not-served");
+    let served = refused["served"].as_array().unwrap();
+    assert_eq!(served.len(), 1);
+    assert_eq!(served[0]["version"], 1);
+}
+
+#[tokio::test]
+async fn a_request_too_large_is_refused() {
+    let server = Server::start().await;
+    let (status, refused) = server.call("a", json!("x".repeat(1024 * 1024))).await;
+    assert_eq!((status, &refused["code"]), (400, &json!("request-invalid")));
+}
+
+#[test]
+fn what_cannot_be_registered() {
+    #[derive(Deserialize, JsonSchema)]
+    #[allow(dead_code)]
+    struct Login {
+        #[schemars(extend("x-contreforts-secret" = true))]
+        password: String,
+    }
+    struct Secret;
+    #[async_trait::async_trait]
+    impl Operation for Secret {
+        type Input = Login;
+        type Output = ();
+        fn meta(&self) -> OperationMeta {
+            META
+        }
+        fn target(&self, _: &Login) -> Option<String> {
+            None
+        }
+        async fn run(&self, _: &CallContext, _: Login) -> Result<(), OperationError> {
+            Ok(())
+        }
+    }
+    let fake = |name| Fake {
+        meta: OperationMeta { name, ..META },
+        runs: Arc::default(),
+    };
+    let mut operations = Operations::new();
+    let secret = operations.register(Secret);
+    assert!(matches!(secret, Err(RegistrationError::SecretInput(_))));
+    operations.register(fake("fake.write")).unwrap();
+    let again = operations.register(fake("fake.write"));
+    assert!(matches!(again, Err(RegistrationError::Duplicate(_))));
+    for name in ["write", "Fake.write", "fake.", "fake.a.b", "fake.wr ite"] {
+        let refused = operations.register(fake(name));
+        assert!(matches!(refused, Err(RegistrationError::Name(_))), "{name}");
+    }
+}
+
+#[test]
+fn an_operation_and_its_version() {
+    let parsed: OperationRef = "matrix.notify@12".parse().unwrap();
+    assert_eq!(parsed.to_string(), "matrix.notify@12");
+    for wrong in ["matrix.notify", "matrix.notify@", "@1", "matrix.notify@one"] {
+        assert!(wrong.parse::<OperationRef>().is_err(), "{wrong}");
+    }
+}

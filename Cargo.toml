@@ -1,0 +1,35 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+authors = ["DS Labs"]
+repository = "https://github.com/ds-labs-org/ds-data-plane-rs"
+
+[workspace.dependencies]
+# By its git address, never a copy: the connectors have to use the same one, or Cargo sees two
+# different traits. A workspace with its own copy replaces this address with it (`[patch]`).
+contreforts-core = { git = "https://github.com/contreforts-ai/contreforts-core", rev = "eb0b1a73d87f3a18271b9f47d13f21ee8b0e85cf", features = ["operations"] }
+
+data-plane-runtime = { path = "crates/data-plane-runtime" }
+data-plane-conformance = { path = "crates/data-plane-conformance" }
+
+async-trait = "0.1"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+chacha20poly1305 = "0.11"
+chrono = { version = "0.4", features = ["serde"] }
+# Without its default features, which fetch schemas from the network and the disk.
+jsonschema = { version = "0.68", default-features = false }
+redb = "5"
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "net", "process", "io-util", "rt-multi-thread", "sync", "time"] }
+tracing = "0.1"
