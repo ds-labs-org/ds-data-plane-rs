@@ -28,6 +28,7 @@ macro_rules! cases {
 
 cases![
     the_documents_of_the_asset,
+    the_description_is_what_is_served,
     a_write_is_done_once,
     a_read_runs_again,
     a_second_call_during_the_first,
@@ -269,6 +270,30 @@ async fn the_documents_of_the_asset(subject: Subject) -> Checked {
         .get(caller.url())
         .bearer_auth(&subject.tokens.refused);
     problem(&send(request).await?, "token-refused", 401, "not-done")
+}
+
+async fn the_description_is_what_is_served(subject: Subject) -> Checked {
+    let description = Running::describe(&subject).await?;
+    let description: Value =
+        serde_json::from_slice(&description).map_err(|e| format!("`describe`: {e}"))?;
+    let version = description["openapi"].as_str().unwrap_or_default();
+    if !version.starts_with("3.1.") {
+        return Err(format!("OpenAPI {version:?}, expected 3.1"));
+    }
+    for method in ["get", "post"] {
+        if !description["paths"]["/operations"][method].is_object() {
+            return Err(format!("{method} /operations isn't described"));
+        }
+    }
+    let described = description["x-contreforts-operations"].as_array();
+    let described = described.ok_or("no `x-contreforts-operations`")?;
+    let caller = Caller::start(&subject).await?;
+    for served in caller.documents().await? {
+        if !described.contains(&served) {
+            return Err(format!("{} is served otherwise", served["name"]));
+        }
+    }
+    Ok(())
 }
 
 async fn a_write_is_done_once(subject: Subject) -> Checked {

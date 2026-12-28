@@ -12,6 +12,7 @@
 
 mod agreements;
 mod call;
+mod description;
 mod http;
 mod memory;
 mod operations;

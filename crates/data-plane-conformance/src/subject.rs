@@ -13,7 +13,7 @@ use crate::tool::Tool;
 /// How to run the data plane under test. The README says what it has to do.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Subject {
-    /// The program and its first arguments. `serve`, `backup <file>` or `restore <file>` is added.
+    /// The program and its first arguments. `describe`, `serve`, `backup <file>` or `restore <file>` is added.
     pub command: Vec<String>,
     pub tokens: Tokens,
 }
@@ -92,6 +92,23 @@ impl<'a> Running<'a> {
             .success()
             .then_some(())
             .ok_or_else(|| format!("`{what}` ended with {status}"))
+    }
+
+    /// What the program prints of itself. Neither a setting nor the tool is given to it.
+    pub async fn describe(subject: &Subject) -> Result<Vec<u8>, String> {
+        let (program, first) = subject.command.split_first().ok_or("no command")?;
+        let output = Command::new(program)
+            .args(first)
+            .arg("describe")
+            .stderr(Stdio::inherit())
+            .kill_on_drop(true)
+            .output()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !output.status.success() {
+            return Err(format!("`describe` ended with {}", output.status));
+        }
+        Ok(output.stdout)
     }
 
     pub fn file(&self, name: &str) -> std::path::PathBuf {

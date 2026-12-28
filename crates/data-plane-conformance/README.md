@@ -31,6 +31,7 @@ It is a build for this test, with the real runtime and a connector for the false
 
 | Argument added | It |
 |---|---|
+| `describe` | prints an OpenAPI 3.1 document of `/operations`, with the published documents of its operations in `x-contreforts-operations`. No variable below is set |
 | `serve` | listens on a free port of `127.0.0.1`, then prints its address on the first line, such as `http://127.0.0.1:4567` |
 | `backup <file>` | makes a backup of its memory. Nothing is served at that time |
 | `restore <file>` | puts this backup in place of its memory. The same |

@@ -21,7 +21,7 @@ use crate::{
 
 /// How far ahead the clock of a caller may be. Its `firstTried` decides if a write is new.
 const MAX_CLOCK_AHEAD: TimeDelta = TimeDelta::minutes(5);
-const MAX_KEY: usize = 200;
+pub(crate) const MAX_KEY: usize = 200;
 
 pub struct DataPlane {
     operations: Operations,
