@@ -298,3 +298,27 @@ fn a_record_moved_to_another_key_is_not_read() {
     let begun = memory.clone().begin(case.call("b"), case.start);
     assert!(matches!(begun, Err(MemoryError::Damaged(_))));
 }
+
+#[test]
+fn an_older_file_of_agreements_is_refused_also_after_a_restart() {
+    let case = Case::new();
+    let accept = |memory: &Memory, number, content: u8| {
+        memory.accept_agreements(number, &[content; 32]).unwrap()
+    };
+    let memory = case.open();
+    assert!(accept(&memory, 5, 1));
+    assert!(accept(&memory, 5, 1));
+    assert!(!accept(&memory, 5, 2));
+    assert!(!accept(&memory, 4, 1));
+    drop(memory);
+    let memory = case.open();
+    assert!(!accept(&memory, 4, 1));
+    assert!(accept(&memory, 6, 2));
+
+    // The pipeline had signed up to 9 when the backup of 6 was restored.
+    memory.agreements_at_least(9).unwrap();
+    memory.agreements_at_least(3).unwrap();
+    assert!(!accept(&memory, 8, 3));
+    assert!(accept(&memory, 9, 3));
+    assert!(!accept(&memory, 9, 4));
+}

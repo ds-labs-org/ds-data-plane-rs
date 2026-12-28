@@ -54,13 +54,13 @@ impl DataPlane {
         operations: Operations,
         source: impl AgreementSource,
         policy: impl Policy,
-        memory: Memory,
+        memory: Arc<Memory>,
     ) -> Arc<Self> {
         Arc::new(Self {
             operations,
             source: Box::new(source),
             policy: Box::new(policy),
-            memory: Arc::new(memory),
+            memory,
         })
     }
 

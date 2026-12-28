@@ -528,12 +528,13 @@ async fn an_access_refused(subject: Subject) -> Checked {
     let call = caller.new_call(WRITE);
     let tokens = &subject.tokens;
     for (token, code, status) in [
-        (&tokens.refused, "token-refused", 401),
-        (&tokens.policy_refused, "policy-refused", 403),
-        (&tokens.mandate_required, "mandate-required", 403),
-        (&tokens.mandate_refused, "mandate-refused", 403),
-        (&tokens.cannot_verify, "cannot-verify", 503),
+        (Some(&tokens.refused), "token-refused", 401),
+        (Some(&tokens.policy_refused), "policy-refused", 403),
+        (tokens.mandate_required.as_ref(), "mandate-required", 403),
+        (tokens.mandate_refused.as_ref(), "mandate-refused", 403),
+        (tokens.cannot_verify.as_ref(), "cannot-verify", 503),
     ] {
+        let Some(token) = token else { continue };
         let refused = caller
             .refused(&call.by(token), code, status, "not-done")
             .await?;

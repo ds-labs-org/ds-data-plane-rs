@@ -14,6 +14,7 @@ repository = "https://github.com/ds-labs-org/ds-data-plane-rs"
 # different traits. A workspace with its own copy replaces this address with it (`[patch]`).
 contreforts-core = { git = "https://github.com/contreforts-ai/contreforts-core", rev = "eb0b1a73d87f3a18271b9f47d13f21ee8b0e85cf", features = ["operations"] }
 
+agreements-files = { path = "crates/agreements-files" }
 data-plane-runtime = { path = "crates/data-plane-runtime" }
 data-plane-conformance = { path = "crates/data-plane-conformance" }
 
@@ -23,6 +24,9 @@ chacha20poly1305 = "0.11"
 chrono = { version = "0.4", features = ["serde"] }
 # Without its default features, which fetch schemas from the network and the disk.
 jsonschema = { version = "0.68", default-features = false }
+jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto", "use_pem"] }
+# The version that ds-control-plane-rs decides with.
+odrl-engine = { package = "engine", git = "https://github.com/ds-labs-org/ds-odrl-engine-rs", rev = "73a6a80feeae7817d4e68bf766faa8ab421467bd" }
 redb = "5"
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
 schemars = "1"

@@ -10,11 +10,11 @@ checks each call, and remembers the writes, so that a call sent twice acts once.
 | Crate | Is |
 |---|---|
 | `data-plane-runtime` | the call, its checks, and the memory of calls |
+| `agreements-files` | who may call what, from a signed file |
 | `data-plane-conformance` | a program that plays the caller and the tool against a data plane, in any language. [What it needs](crates/data-plane-conformance/README.md) |
 | `conformance-fixture` | the runtime with a false connector, to run this program on it. Not to deploy |
 
-**Not there yet:** who may call what. The runtime asks an `AgreementSource` and a `Policy`, and only the
-tests have one. Signed files come first, then events, then the dataspace.
+**Not there yet:** events, then the agreements of the dataspace.
 
 ## A call
 
@@ -54,6 +54,49 @@ Calls are remembered for 30 days. An older key is answered `outcome-unknown`, ne
 encrypted. The caller, the operation, the key and the date are readable. `Memory::backup` copies it while
 calls go on. A copy can't be opened as it is, because the calls made since are missing from it:
 `Memory::accept_restored` takes them for unknown.
+
+## Who may call what
+
+The runtime asks an `AgreementSource` what a token opens: one asset, its operations, and a policy.
+`OdrlPolicy` then decides on the policy at each call, with
+[`ds-odrl-engine-rs`](https://github.com/ds-labs-org/ds-odrl-engine-rs). Nothing is allowed by default, and
+a prohibition wins. The only condition so far is on `dateTime`. A policy with anything unknown in it is
+refused, because without that part it could allow more.
+
+`agreements-files` is the source for an installation without a dataspace. The deployment pipeline writes one
+file for each data plane and signs it:
+
+```json
+{
+  "proxy": "matrix", "number": 12,
+  "issued": "2026-12-29T08:00:00Z", "expires": "2027-01-28T08:00:00Z",
+  "callers": [{ "name": "engine", "key": { "kty": "OKP", "crv": "Ed25519", "x": "…" } }],
+  "assets": [{ "id": "support", "target": "!abc:example.org", "operations": ["matrix.notify@1"] }],
+  "agreements": [{
+    "caller": "engine", "asset": "support",
+    "policy": { "permission": [{ "action": "create" }] }
+  }]
+}
+```
+
+```sh
+openssl genpkey -algorithm ed25519 -out pipeline.pem
+sign-agreements public pipeline.pem              # for the settings of the data plane
+sign-agreements pipeline.pem agreements.json > agreements.jws
+```
+
+- **A file is refused** if no known key signed it, if it is for another data plane or expired, if it holds
+  anything unknown, or if its number isn't higher than the last one. To go back, sign the old content with
+  a new number.
+- **A refused file changes nothing:** the last good one stays in use until it expires. After that, nothing
+  is allowed. The log warns 7 days before.
+- **A change needs no restart** (`SignedFiles::watch`).
+- **The last number is in the memory of calls.** After a restore, `Memory::agreements_at_least` tells it
+  the number of the last file signed. Otherwise an older one would pass.
+- **To change a key,** the settings can hold two keys of the pipeline, and the file two entries for a caller.
+
+A caller signs its own tokens with its key (`caller_token`): `iss` its name, `aud` the data plane, `asset`,
+and `exp` at most 10 minutes later.
 
 ## Development
 
