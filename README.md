@@ -88,6 +88,8 @@ sign-agreements pipeline.pem agreements.json > agreements.jws
 - **A file is refused** if no known key signed it, if it is for another data plane or expired, if it holds
   anything unknown, or if its number isn't higher than the last one. To go back, sign the old content with
   a new number.
+- **Each data plane needs a name of its own,** such as `matrix-test` and `matrix-production`. Two with the
+  same name and keys would take each other's files and tokens.
 - **A refused file changes nothing:** the last good one stays in use until it expires. After that, nothing
   is allowed. The log warns 7 days before.
 - **A change needs no restart** (`SignedFiles::watch`).
