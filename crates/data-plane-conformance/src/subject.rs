@@ -27,9 +27,10 @@ pub struct Tokens {
     /// Unknown, expired or closed.
     pub refused: String,
     pub policy_refused: String,
-    pub mandate_required: String,
-    pub mandate_refused: String,
-    pub cannot_verify: String,
+    /// These three are absent when the source of agreements has no such case.
+    pub mandate_required: Option<String>,
+    pub mandate_refused: Option<String>,
+    pub cannot_verify: Option<String>,
 }
 
 /// One case has its own directory, tool and process.

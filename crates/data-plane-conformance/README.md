@@ -23,7 +23,8 @@ cargo run -p data-plane-conformance -- subject.json
 ```
 
 Every token but `refused` opens the same asset, with its three operations. `caller` and `otherCaller`
-may call them. For the others, the check fails as the name says.
+may call them. For the others, the check fails as the name says. `mandateRequired`, `mandateRefused` and
+`cannotVerify` are left out when the source of agreements has no such case, as with signed files.
 
 ## What the program under test does
 

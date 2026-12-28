@@ -34,6 +34,8 @@ const NUMBERS: TableDefinition<&str, &[u8]> = TableDefinition::new("numbers");
 const N_FORMAT: &str = "format";
 /// Every call first tried since then is in the memory.
 const N_COMPLETE_SINCE: &str = "complete-since";
+/// The highest number of a file of agreements, then the digest of its content.
+const N_AGREEMENTS: &str = "agreements";
 /// Present in a backup only.
 const N_BACKUP: &str = "backup";
 /// Encrypted, to recognise another key at the start.
@@ -217,6 +219,44 @@ impl Memory {
                 copied.insert(key.value(), value.value())?;
             }
             copied.insert(N_BACKUP, [].as_slice())?;
+        }
+        write.commit()?;
+        Ok(())
+    }
+
+    /// Accepts a file of agreements by its number, and remembers it: `false` for a lower number than
+    /// the highest accepted, or for the same one with another content. An older file would reopen
+    /// an access that was withdrawn.
+    pub fn accept_agreements(&self, number: u64, content: &[u8; 32]) -> Result<bool, MemoryError> {
+        let write = self.db.begin_write()?;
+        {
+            let mut numbers = write.open_table(NUMBERS)?;
+            let last = last_agreements(&numbers)?;
+            let accepted = match last {
+                None => true,
+                Some((last, None)) => number >= last,
+                Some((last, Some(known))) => number > last || (number == last && known == *content),
+            };
+            if !accepted {
+                return Ok(false);
+            }
+            let value = [number.to_be_bytes().as_slice(), content].concat();
+            numbers.insert(N_AGREEMENTS, value.as_slice())?;
+        }
+        write.commit()?;
+        Ok(true)
+    }
+
+    /// After a restore: no file of agreements lower than `number` is accepted. It is the number of
+    /// the last one that the pipeline signed, which the backup may not know.
+    pub fn agreements_at_least(&self, number: u64) -> Result<(), MemoryError> {
+        let write = self.db.begin_write()?;
+        {
+            let mut numbers = write.open_table(NUMBERS)?;
+            if last_agreements(&numbers)?.is_some_and(|(last, _)| last >= number) {
+                return Ok(());
+            }
+            numbers.insert(N_AGREEMENTS, number.to_be_bytes().as_slice())?;
         }
         write.commit()?;
         Ok(())
@@ -440,6 +480,22 @@ fn number(
             Ok(i64::from_be_bytes(bytes))
         })
         .transpose()
+}
+
+/// The number of the last file of agreements, and its digest if a file was accepted.
+type LastAgreements = (u64, Option<[u8; 32]>);
+
+fn last_agreements(
+    numbers: &impl ReadableTable<&'static str, &'static [u8]>,
+) -> Result<Option<LastAgreements>, MemoryError> {
+    let Some(value) = numbers.get(N_AGREEMENTS)? else {
+        return Ok(None);
+    };
+    let (number, content) = value
+        .value()
+        .split_first_chunk::<8>()
+        .ok_or_else(|| damaged(N_AGREEMENTS))?;
+    Ok(Some((u64::from_be_bytes(*number), content.try_into().ok())))
 }
 
 fn damaged(what: &str) -> MemoryError {

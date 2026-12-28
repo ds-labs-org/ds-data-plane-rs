@@ -118,7 +118,7 @@ impl Server {
         let contract = operations.documents().next().unwrap().contract.clone();
         let source = || Source { open: open.clone() };
         let memory = Memory::open(dir.path().join("memory"), &[1; 32]).unwrap();
-        let data_plane = DataPlane::new(operations, source(), source(), memory);
+        let data_plane = DataPlane::new(operations, source(), source(), Arc::new(memory));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/operations", listener.local_addr().unwrap());
         tokio::spawn(data_plane.serve(listener, std::future::pending()));

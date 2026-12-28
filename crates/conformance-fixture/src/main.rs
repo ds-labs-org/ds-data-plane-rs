@@ -3,13 +3,16 @@
 
 use std::error::Error;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
+use agreements_files::{Settings, SignedFiles};
 use contreforts_core::operations::{
     CallContext, Effect, ErrorSpec, Operation, OperationError, OperationMeta, Repeat,
 };
 use data_plane_runtime::{
-    Access, AgreementSource, Asset, DataPlane, Memory, Operations, Policy, PolicyRequest, Refusal,
+    Access, AgreementSource, Asset, DataPlane, Memory, OdrlPolicy, Operations, Policy,
+    PolicyRequest, Refusal,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -141,7 +144,11 @@ impl Policy for Names {
 async fn main() -> Result<(), Box<dyn Error>> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-    if let ["describe", only @ ..] = &arguments[..] {
+    let (signed, arguments) = match &arguments[..] {
+        ["--signed-files", file, public, rest @ ..] => (Some((*file, *public)), rest),
+        all => (None, all),
+    };
+    if let ["describe", only @ ..] = arguments {
         // No setting is read.
         let mut operations = operations("")?;
         if !only.is_empty() {
@@ -155,8 +162,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let dir = PathBuf::from(std::env::var("CONFORMANCE_DIR")?);
     std::fs::create_dir_all(&dir)?;
     let memory = dir.join("memory.redb");
-    match arguments[..] {
-        ["serve"] => serve(&memory).await,
+    match arguments {
+        ["serve"] => serve(&memory, signed).await,
         ["backup", to] => Ok(Memory::open(memory, &KEY)?.backup(to)?),
         ["restore", from] => {
             std::fs::copy(from, &memory)?;
@@ -180,10 +187,22 @@ fn operations(tool: &str) -> Result<Operations, Box<dyn Error>> {
     Ok(operations)
 }
 
-async fn serve(memory: &Path) -> Result<(), Box<dyn Error>> {
+/// With `signed`, a file and the public key of its pipeline, the source and the policy are the real ones.
+async fn serve(memory: &Path, signed: Option<(&str, &str)>) -> Result<(), Box<dyn Error>> {
     let operations = operations(&std::env::var("CONFORMANCE_TOOL")?)?;
-    let memory = Memory::open(memory, &KEY)?;
-    let data_plane = DataPlane::new(operations, Names, Names, memory);
+    let memory = Arc::new(Memory::open(memory, &KEY)?);
+    let data_plane = match signed {
+        None => DataPlane::new(operations, Names, Names, memory),
+        Some((file, public)) => {
+            let settings = Settings {
+                file: file.into(),
+                data_plane: "conformance".into(),
+                keys: vec![serde_json::from_str(public)?],
+            };
+            let files = SignedFiles::open(settings, memory.clone())?;
+            DataPlane::new(operations, files, OdrlPolicy, memory)
+        }
+    };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     println!("http://{}", listener.local_addr()?);
     Ok(data_plane.serve(listener, std::future::pending()).await?)

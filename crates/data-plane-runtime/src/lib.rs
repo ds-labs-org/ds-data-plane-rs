@@ -5,7 +5,7 @@
 //!
 //! - the tool is behind [`Operation`](contreforts_core::operations::Operation), registered in
 //!   [`Operations`];
-//! - who may call what comes from an [`AgreementSource`], and the policy from a [`Policy`].
+//! - who may call what comes from an [`AgreementSource`], and [`OdrlPolicy`] decides on its policy.
 //!
 //! The protocol is *The call*, and the design is *The proxy runtime*, both in
 //! `docs/architecture/connectors` of `contreforts-architecture`.
@@ -16,6 +16,7 @@ mod description;
 mod http;
 mod memory;
 mod operations;
+mod policy;
 mod problem;
 
 pub use agreements::{
@@ -24,3 +25,4 @@ pub use agreements::{
 pub use call::DataPlane;
 pub use memory::{Memory, MemoryError, RETENTION};
 pub use operations::{NotRegistered, Operations, RegistrationError};
+pub use policy::OdrlPolicy;
