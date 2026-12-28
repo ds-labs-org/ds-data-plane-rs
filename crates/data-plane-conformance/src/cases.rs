@@ -28,6 +28,8 @@ macro_rules! cases {
 
 cases![
     the_documents_of_the_asset,
+    the_description_is_what_is_served,
+    the_description_of_some_operations,
     a_write_is_done_once,
     a_read_runs_again,
     a_second_call_during_the_first,
@@ -269,6 +271,52 @@ async fn the_documents_of_the_asset(subject: Subject) -> Checked {
         .get(caller.url())
         .bearer_auth(&subject.tokens.refused);
     problem(&send(request).await?, "token-refused", 401, "not-done")
+}
+
+async fn the_description_is_what_is_served(subject: Subject) -> Checked {
+    let caller = Caller::start(&subject).await?;
+    let served = caller.documents().await?;
+    let described = described(&subject, &[]).await?;
+    for served in &served {
+        if !described.contains(served) {
+            return Err(format!("{} is served otherwise", served["name"]));
+        }
+    }
+    Ok(())
+}
+
+async fn the_description_of_some_operations(subject: Subject) -> Checked {
+    let read = format!("{READ}@1");
+    let described = described(&subject, &[&read]).await?;
+    let names: Vec<&Value> = described.iter().map(|d| &d["name"]).collect();
+    if names != [READ] {
+        return Err(format!("{names:?} described, expected {READ}"));
+    }
+    let unknown = format!("{READ}@99");
+    match Running::describe(&subject, &[&read, &unknown]).await {
+        Ok(_) => Err(format!("{unknown} is described")),
+        Err(_) => Ok(()),
+    }
+}
+
+/// The documents in what the program says of itself.
+async fn described(subject: &Subject, only: &[&str]) -> Result<Vec<Value>, String> {
+    let description = Running::describe(subject, only).await?;
+    let mut description: Value =
+        serde_json::from_slice(&description).map_err(|e| format!("`describe`: {e}"))?;
+    let version = description["openapi"].as_str().unwrap_or_default();
+    if !version.starts_with("3.1.") {
+        return Err(format!("OpenAPI {version:?}, expected 3.1"));
+    }
+    for method in ["get", "post"] {
+        if !description["paths"]["/operations"][method].is_object() {
+            return Err(format!("{method} /operations isn't described"));
+        }
+    }
+    match description["x-contreforts-operations"].take() {
+        Value::Array(documents) => Ok(documents),
+        _ => Err("no `x-contreforts-operations`".into()),
+    }
 }
 
 async fn a_write_is_done_once(subject: Subject) -> Checked {

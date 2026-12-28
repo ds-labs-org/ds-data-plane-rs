@@ -271,3 +271,86 @@ fn an_operation_and_its_version() {
         assert!(wrong.parse::<OperationRef>().is_err(), "{wrong}");
     }
 }
+
+#[derive(Deserialize, JsonSchema)]
+#[allow(dead_code)]
+struct Nested {
+    room: Room,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[allow(dead_code)]
+struct Room {
+    name: String,
+}
+
+struct WithDefinitions;
+
+#[async_trait::async_trait]
+impl Operation for WithDefinitions {
+    type Input = Nested;
+    type Output = ();
+    fn meta(&self) -> OperationMeta {
+        OperationMeta::new("fake.nested", 1, "use")
+    }
+    fn target(&self, _: &Nested) -> Option<String> {
+        None
+    }
+    async fn run(&self, _: &CallContext, _: Nested) -> Result<(), OperationError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn the_description_of_the_endpoint() {
+    let mut operations = Operations::new();
+    let fake = Fake {
+        meta: META,
+        runs: Arc::default(),
+    };
+    operations.register(fake).unwrap();
+    operations.register(WithDefinitions).unwrap();
+    let description = operations.describe("Fake", "1.2.3");
+    let documents: Vec<_> = operations.documents().cloned().collect();
+    assert_eq!(description["x-contreforts-operations"], json!(documents));
+
+    let post = &description["paths"]["/operations"]["post"];
+    let body = &post["requestBody"]["content"]["application/json"]["schema"];
+    let body = jsonschema::validator_for(body).unwrap();
+    let call = |index: usize, input: Value| {
+        json!({
+            "operation": documents[index].name, "version": 1,
+            "contract": documents[index].contract, "key": "k",
+            "firstTried": "2026-12-29T10:00:00Z", "input": input,
+        })
+    };
+    let nested = documents
+        .iter()
+        .position(|d| d.name == "fake.nested")
+        .unwrap();
+    assert!(body.is_valid(&call(1 - nested, json!({ "order": 1 }))));
+    // Its schema has definitions of its own.
+    assert!(body.is_valid(&call(nested, json!({ "room": { "name": "a" } }))));
+    assert!(!body.is_valid(&call(nested, json!({ "room": { "name": 1 } }))));
+    assert!(!body.is_valid(&call(nested, json!({ "order": 1 }))));
+    let mut wrong = call(1 - nested, json!({ "order": 1 }));
+    wrong["contract"] = "sha256:00".into();
+    assert!(!body.is_valid(&wrong));
+
+    let of_an_asset = ["fake.nested@1".parse().unwrap()];
+    let of_an_asset = operations.only(&of_an_asset).unwrap().describe("Fake", "1");
+    let expected = json!([documents[nested]]);
+    assert_eq!(of_an_asset["x-contreforts-operations"], expected);
+    assert!(
+        !of_an_asset
+            .to_string()
+            .contains(&documents[1 - nested].name)
+    );
+    let unknown = ["fake.nested@2".parse().unwrap()];
+    assert!(operations.only(&unknown).is_err());
+
+    let empty = Operations::new().describe("Empty", "1");
+    let post = &empty["paths"]["/operations"]["post"];
+    let body = &post["requestBody"]["content"]["application/json"]["schema"];
+    assert_eq!(*body, json!(false));
+}

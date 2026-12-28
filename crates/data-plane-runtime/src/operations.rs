@@ -7,6 +7,8 @@ use std::sync::Arc;
 use contreforts_core::operations::{CallContext, Operation, OperationDocument, OperationError};
 use serde_json::Value;
 
+use crate::OperationRef;
+
 /// Marks a field of an input as a secret in its schema.
 const SECRET: &str = "x-contreforts-secret";
 
@@ -22,6 +24,10 @@ pub enum RegistrationError {
     #[error("{operation}: {error}")]
     Schema { operation: String, error: String },
 }
+
+#[derive(Debug, thiserror::Error)]
+#[error("{0} isn't an operation of this data plane")]
+pub struct NotRegistered(pub OperationRef);
 
 type Run = Pin<Box<dyn Future<Output = Result<Value, OperationError>> + Send>>;
 
@@ -78,6 +84,19 @@ impl Operations {
         };
         self.served.insert(key, Arc::new(served));
         Ok(())
+    }
+
+    /// These operations alone, such as those of one asset. Fails on one that isn't registered.
+    pub fn only(&self, operations: &[OperationRef]) -> Result<Self, NotRegistered> {
+        let served = operations.iter().map(|operation| {
+            let key = (operation.name.clone(), operation.version);
+            let served = self.served.get(&key);
+            let served = served.ok_or_else(|| NotRegistered(operation.clone()))?;
+            Ok((key, served.clone()))
+        });
+        Ok(Self {
+            served: served.collect::<Result<_, _>>()?,
+        })
     }
 
     pub(crate) fn get(&self, name: &str, version: u32) -> Option<&Arc<Served>> {

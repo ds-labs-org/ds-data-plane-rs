@@ -139,11 +139,22 @@ impl Policy for Names {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    if let ["describe", only @ ..] = &arguments[..] {
+        // No setting is read.
+        let mut operations = operations("")?;
+        if !only.is_empty() {
+            let only = only.iter().map(|o| o.parse());
+            operations = operations.only(&only.collect::<Result<Vec<_>, _>>()?)?;
+        }
+        let description = operations.describe("Conformance", env!("CARGO_PKG_VERSION"));
+        println!("{description:#}");
+        return Ok(());
+    }
     let dir = PathBuf::from(std::env::var("CONFORMANCE_DIR")?);
     std::fs::create_dir_all(&dir)?;
     let memory = dir.join("memory.redb");
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     match arguments[..] {
         ["serve"] => serve(&memory).await,
         ["backup", to] => Ok(Memory::open(memory, &KEY)?.backup(to)?),
@@ -152,21 +163,25 @@ async fn main() -> Result<(), Box<dyn Error>> {
             Memory::accept_restored(memory, &KEY)?;
             Ok(())
         }
-        _ => Err("serve, backup <file> or restore <file>".into()),
+        _ => Err("describe, serve, backup <file> or restore <file>".into()),
     }
 }
 
-async fn serve(memory: &Path) -> Result<(), Box<dyn Error>> {
-    let tool = std::env::var("CONFORMANCE_TOOL")?;
+fn operations(tool: &str) -> Result<Operations, Box<dyn Error>> {
     let http = reqwest::Client::builder().no_proxy().build()?;
     let mut operations = Operations::new();
     for meta in OPERATIONS {
         operations.register(Act {
             meta,
-            tool: tool.clone(),
+            tool: tool.into(),
             http: http.clone(),
         })?;
     }
+    Ok(operations)
+}
+
+async fn serve(memory: &Path) -> Result<(), Box<dyn Error>> {
+    let operations = operations(&std::env::var("CONFORMANCE_TOOL")?)?;
     let memory = Memory::open(memory, &KEY)?;
     let data_plane = DataPlane::new(operations, Names, Names, memory);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
