@@ -201,6 +201,7 @@ async fn serve(memory: &Path, signed: Option<(&str, &str)>) -> Result<(), Box<dy
                 data_plane: "conformance".into(),
                 keys: vec![serde_json::from_str(public)?],
                 event_key: None,
+                check: None,
             };
             let files = SignedFiles::open(settings, memory.clone())?;
             DataPlane::new(operations, files, OdrlPolicy, memory)

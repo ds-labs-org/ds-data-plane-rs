@@ -4,10 +4,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use agreements_files::{
-    AgreementsFile, FileError, PublicKey, Settings, SignedFiles, caller_token, sign,
+    AgreementsFile, CheckAssets, FileError, PublicKey, Settings, SignedFiles, caller_token, sign,
 };
 use chrono::{TimeDelta, Utc};
-use data_plane_runtime::{AgreementSource, Memory, Refusal};
+use data_plane_runtime::{AgreementSource, Asset, Memory, Refusal};
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -93,12 +93,21 @@ impl Case {
     }
 
     fn open_as(&self, event_key: Option<EncodingKey>) -> Result<SignedFiles, FileError> {
+        self.open_checked(event_key, None)
+    }
+
+    fn open_checked(
+        &self,
+        event_key: Option<EncodingKey>,
+        check: Option<CheckAssets>,
+    ) -> Result<SignedFiles, FileError> {
         let keys = [PIPELINE, NEW_PIPELINE].map(|k| serde_json::from_value(public(k)).unwrap());
         let settings = Settings {
             file: self.file(),
             data_plane: "matrix".into(),
             keys: keys.into(),
             event_key,
+            check,
         };
         SignedFiles::open(settings, self.memory.clone())
     }
@@ -144,6 +153,35 @@ async fn a_token_opens_one_asset_of_its_caller() {
     assert!(!opens(&files, &token("engine", "support", AGENT)).await);
     assert!(!opens(&files, &token("nobody", "support", ENGINE)).await);
     assert!(!opens(&files, "nothing").await);
+}
+
+/// `sales` has no agreement here: it is checked too, and with the others.
+#[tokio::test]
+async fn the_connector_can_refuse_the_assets_of_a_file() {
+    let one_language = |assets: &[Asset]| {
+        let same = |pair: &[Asset]| pair[0].settings == pair[1].settings;
+        let same = assets.len() == 2 && assets.windows(2).all(same);
+        same.then_some(()).ok_or("two languages".to_owned())
+    };
+    let case = Case::new();
+    let mut content = content(1);
+    let agreements = content["agreements"].as_array_mut().unwrap();
+    agreements.retain(|a| a["asset"] == "support");
+    case.write(&signed(&content));
+    let files = case.open_checked(None, Some(one_language)).unwrap();
+
+    content["number"] = json!(2);
+    content["assets"][1]["settings"] = json!({ "language": "fr" });
+    case.write(&signed(&content));
+    let refused = files.reload().unwrap_err().to_string();
+    assert!(refused.contains("two languages"), "{refused}");
+    assert_eq!(files.status().number, 1);
+    assert!(opens(&files, &token("engine", "support", ENGINE)).await);
+
+    // Its number wasn't used.
+    content["assets"][0]["settings"] = json!({ "language": "fr" });
+    case.write(&signed(&content));
+    assert!(files.reload().unwrap());
 }
 
 #[tokio::test]

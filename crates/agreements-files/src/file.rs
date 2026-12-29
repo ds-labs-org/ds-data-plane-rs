@@ -135,6 +135,8 @@ pub(crate) struct Agreements {
     pub number: u64,
     pub expires: DateTime<Utc>,
     pub callers: HashMap<String, Vec<DecodingKey>>,
+    /// Those without an agreement too.
+    pub assets: Vec<Asset>,
     /// By caller, then asset.
     pub accesses: HashMap<(String, String), (Asset, Value)>,
     pub subscriptions: Vec<Subscription>,
@@ -269,6 +271,7 @@ impl AgreementsFile {
             number: self.number,
             expires: self.expires,
             callers,
+            assets: assets.into_values().collect(),
             accesses,
             subscriptions,
         })
@@ -288,7 +291,7 @@ fn check_address(push: &str) -> Result<(), String> {
 }
 
 /// Signs a file, as a compact JWS (Ed25519). Refuses one that its data plane would refuse, but for
-/// its number.
+/// its number, and for what its connector asks of the assets.
 pub fn sign(file: &AgreementsFile, key: &EncodingKey) -> Result<String, FileError> {
     file.clone().check(&file.proxy, Utc::now())?;
     let mut header = Header::new(Algorithm::EdDSA);
