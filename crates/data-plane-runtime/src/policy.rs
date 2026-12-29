@@ -20,6 +20,8 @@ const ACTIONS: [&str; 9] = [
     "read", "start", "complete", "create", "update", "comment", "review", "merge", "deploy",
 ];
 const PROFILE: &str = "https://ds42.org/ontologies/ds-data-plane-rs#calls-v1";
+/// The namespace of ours. `read` and `use` are ODRL's.
+const ACTIONS_OF: &str = "https://contreforts.ds-labs.org/ontologies/actions#";
 /// When the call is made.
 const DATE_TIME: &str = "dateTime";
 /// Not in the profile yet. Named here for a clear answer.
@@ -264,6 +266,24 @@ mod tests {
         assert!(at(prohibited(), "create", "2026-12-29T11:00:00Z"));
     }
 
+    /// As the editor of policies (`ds-prose-rs`) can write it.
+    #[test]
+    fn the_other_ways_of_json_ld_say_the_same() {
+        let policy = || {
+            json!({
+                "@context": "http://www.w3.org/ns/odrl.jsonld",
+                "@type": "Set",
+                "uid": "urn:policy:1",
+                "odrl:permission": { "action": ["create", format!("{ACTIONS_OF}update")] },
+                "prohibition": [{ "action": [{ "@id": "merge" }] }],
+            })
+        };
+        assert!(now(policy(), "create"));
+        assert!(now(policy(), "update"));
+        assert!(!now(policy(), "merge"));
+        assert!(!now(policy(), "read"));
+    }
+
     #[test]
     fn a_policy_that_cannot_be_applied_as_written_is_refused() {
         let with = |constraint: Value| json!({ "permission": [{ "action": "use", "constraint": [constraint] }] });
@@ -275,6 +295,15 @@ mod tests {
             json!({}),
             json!({ "permission": [] }),
             json!({ "permission": [{ "action": "delete" }] }),
+            // It isn't one of ODRL's.
+            json!({ "permission": [{ "action": "odrl:create" }] }),
+            // They could be taken for "any".
+            json!({ "permission": [{ "action": "use", "constraint": [] }] }),
+            json!({ "permission": [{ "action": "use" }], "prohibition": null }),
+            json!({ "permission": [{ "action": "use" }], "prohibitions": [{ "action": "merge" }] }),
+            json!({ "permission": [{ "action": "use" }], "conflict": "perm" }),
+            json!({ "permission": [{ "action": "use", "target": "urn:asset" }] }),
+            json!({ "@context": { "create": "odrl:read" }, "permission": [{ "action": "create" }] }),
             json!({ "permission": [{ "action": "use" }], "obligation": [{ "action": "use" }] }),
             json!({ "permission": [{ "action": "use" }], "assignee": "engine" }),
             json!({ "permission": [{ "action": "use", "duty": [] }] }),
