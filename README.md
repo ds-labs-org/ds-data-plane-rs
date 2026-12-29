@@ -34,6 +34,11 @@ what happened, and whose `outcome` says what became of the tool in this try: `no
 `GET /operations`, with the same token, gives the documents of the operations that it opens, with their
 schemas and the `contract` to send.
 
+`GET /assets` gives the assets that the caller may use now, each with these documents and the kinds of its
+events: `{ "assets": [{ "asset": "support", "operations": […], "events": ["matrix.message@1"] }] }`. With the signed
+files, its token names no asset (`listing_token`): it lists those of the agreements of this caller, and calls nothing.
+The target of an asset is never told. An asset is listed whatever its policy says: that is decided at each call.
+
 **Before anyone has an access,** the program of a data plane prints the description of this endpoint
 (`Operations::describe`): an OpenAPI 3.1 document, with the input of each operation, the answers, and the
 documents of the operations in `x-contreforts-operations`. The deployment pipeline puts

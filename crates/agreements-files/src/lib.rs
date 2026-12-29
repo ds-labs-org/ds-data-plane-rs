@@ -12,4 +12,6 @@ mod source;
 pub use file::{
     Agreement, AgreementsFile, AssetEntry, CallerEntry, EventsEntry, FileError, PublicKey, sign,
 };
-pub use source::{CheckAssets, Settings, SignedFiles, Status, caller_token, check_event_token};
+pub use source::{
+    CheckAssets, Settings, SignedFiles, Status, caller_token, check_event_token, listing_token,
+};

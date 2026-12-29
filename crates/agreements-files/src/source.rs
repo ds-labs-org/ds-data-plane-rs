@@ -74,12 +74,14 @@ pub struct Status {
 const EVENT_TOKEN: &str = "contreforts-event";
 const EVENT_TOKEN_LIFE: TimeDelta = TimeDelta::minutes(5);
 
-/// What a caller signs, or this data plane for an event: `iss` is who signs, `aud` who receives. The asset is in it because the file may open several to one caller.
+/// What a caller signs, or this data plane for an event: `iss` is who signs, `aud` who receives. The
+/// asset is in it because the file may open several to one caller. Without one, the token only lists them.
 #[derive(Serialize, Deserialize)]
 struct Claims {
     iss: String,
     aud: String,
-    asset: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    asset: Option<String>,
     exp: i64,
 }
 
@@ -210,9 +212,13 @@ impl SignedFiles {
         current.unwrap_or_else(PoisonError::into_inner).clone()
     }
 
-    fn find(&self, token: &str, now: DateTime<Utc>) -> Result<Access, String> {
-        let current = self.current();
-        let agreements = &current.agreements;
+    /// Who signed this token, for what, if it is a good one now.
+    fn claims(
+        &self,
+        agreements: &Agreements,
+        token: &str,
+        now: DateTime<Utc>,
+    ) -> Result<Claims, String> {
         if agreements.expires <= now {
             return Err(format!("the agreements expired on {}", agreements.expires));
         }
@@ -238,23 +244,59 @@ impl SignedFiles {
         if claims.exp > (now + MAX_TOKEN_LIFE + LEEWAY).timestamp() {
             return Err(format!("token of {:?}: it lasts too long", claims.iss));
         }
-        let key = (claims.iss, claims.asset);
-        let (asset, policy) = agreements
-            .accesses
-            .get(&key)
-            .ok_or_else(|| format!("{:?} has no agreement on {:?}", key.0, key.1))?;
-        Ok(Access {
-            caller: key.0,
-            asset: asset.clone(),
-            policy: policy.clone(),
-        })
+        Ok(claims)
     }
+
+    /// The asset of the token, or all those of its caller when it names none. By their ids.
+    fn find_all(&self, token: &str, now: DateTime<Utc>) -> Result<Vec<Access>, String> {
+        let current = self.current();
+        let claims = self.claims(&current.agreements, token, now)?;
+        if claims.asset.is_some() {
+            return Ok(vec![access(&current.agreements, claims)?]);
+        }
+        let all = current.agreements.accesses.iter();
+        let mut own: Vec<Access> = all
+            .filter(|((caller, _), _)| *caller == claims.iss)
+            .map(|((caller, _), (asset, policy))| Access {
+                caller: caller.clone(),
+                asset: asset.clone(),
+                policy: policy.clone(),
+            })
+            .collect();
+        own.sort_by(|a, b| a.asset.id.cmp(&b.asset.id));
+        Ok(own)
+    }
+
+    fn find(&self, token: &str, now: DateTime<Utc>) -> Result<Access, String> {
+        let current = self.current();
+        let claims = self.claims(&current.agreements, token, now)?;
+        access(&current.agreements, claims)
+    }
+}
+
+fn access(agreements: &Agreements, claims: Claims) -> Result<Access, String> {
+    let Some(asset) = claims.asset else {
+        return Err(format!("token of {:?}: it names no asset", claims.iss));
+    };
+    let key = (claims.iss, asset);
+    let found = agreements.accesses.get(&key);
+    let (asset, policy) =
+        found.ok_or_else(|| format!("{:?} has no agreement on {:?}", key.0, key.1))?;
+    Ok(Access {
+        caller: key.0,
+        asset: asset.clone(),
+        policy: policy.clone(),
+    })
 }
 
 #[async_trait::async_trait]
 impl AgreementSource for SignedFiles {
     async fn access(&self, token: &str) -> Result<Access, Refusal> {
         self.find(token, Utc::now()).map_err(Refusal::Token)
+    }
+
+    async fn accesses_of(&self, token: &str) -> Result<Vec<Access>, Refusal> {
+        self.find_all(token, Utc::now()).map_err(Refusal::Token)
     }
 }
 
@@ -270,7 +312,7 @@ impl Subscriptions for SignedFiles {
         let claims = Claims {
             iss: self.inner.data_plane.clone(),
             aud: subscription.access.caller.clone(),
-            asset: subscription.access.asset.id.clone(),
+            asset: Some(subscription.access.asset.id.clone()),
             exp: (Utc::now() + EVENT_TOKEN_LIFE).timestamp(),
         };
         let mut header = Header::new(Algorithm::EdDSA);
@@ -296,7 +338,7 @@ pub fn check_event_token(
     let data = jsonwebtoken::decode::<Claims>(token, &key.decoding()?, &validation)
         .map_err(|e| e.to_string())?;
     match data.header.typ.as_deref() {
-        Some(EVENT_TOKEN) => Ok(data.claims.asset),
+        Some(EVENT_TOKEN) => data.claims.asset.ok_or("it names no asset".into()),
         _ => Err("it isn't the token of an event".into()),
     }
 }
@@ -340,10 +382,30 @@ pub fn caller_token(
     life: TimeDelta,
     key: &EncodingKey,
 ) -> Result<String, String> {
+    signed(caller, data_plane, Some(asset.into()), life, key)
+}
+
+/// The token that lists the assets of `caller`. It calls nothing. For the client of a data plane.
+pub fn listing_token(
+    caller: &str,
+    data_plane: &str,
+    life: TimeDelta,
+    key: &EncodingKey,
+) -> Result<String, String> {
+    signed(caller, data_plane, None, life, key)
+}
+
+fn signed(
+    caller: &str,
+    data_plane: &str,
+    asset: Option<String>,
+    life: TimeDelta,
+    key: &EncodingKey,
+) -> Result<String, String> {
     let claims = Claims {
         iss: caller.into(),
         aud: data_plane.into(),
-        asset: asset.into(),
+        asset,
         exp: (Utc::now() + life).timestamp(),
     };
     jsonwebtoken::encode(&Header::new(Algorithm::EdDSA), &claims, key).map_err(|e| e.to_string())

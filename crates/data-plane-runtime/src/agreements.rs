@@ -11,6 +11,12 @@ pub trait AgreementSource: Send + Sync + 'static {
     /// Checks 1 and 2 of *The call*: the token is valid, and its policy is on the list of this
     /// data plane.
     async fn access(&self, token: &str) -> Result<Access, Refusal>;
+
+    /// What the caller of this token may use now. Here the asset of the token: a source whose callers
+    /// can ask before they name one gives the others too.
+    async fn accesses_of(&self, token: &str) -> Result<Vec<Access>, Refusal> {
+        Ok(vec![self.access(token).await?])
+    }
 }
 
 /// Decides on one call. Check 5 of *The call*, made again at every call.
