@@ -190,6 +190,21 @@ impl SignedFiles {
         }
     }
 
+    /// Every access in force now, for a connector that goes on with a call after its end. `None`: the
+    /// agreements have expired.
+    pub fn accesses(&self) -> Option<Vec<Access>> {
+        let current = self.current();
+        if current.agreements.expires <= Utc::now() {
+            return None;
+        }
+        let access = |((caller, _), (asset, policy)): (&(String, String), &(Asset, _))| Access {
+            caller: caller.clone(),
+            asset: asset.clone(),
+            policy: Clone::clone(policy),
+        };
+        Some(current.agreements.accesses.iter().map(access).collect())
+    }
+
     fn current(&self) -> Arc<Current> {
         let current = self.inner.current.read();
         current.unwrap_or_else(PoisonError::into_inner).clone()

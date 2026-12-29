@@ -80,6 +80,8 @@ Authorization: Bearer <a token signed by the data plane>
   have only expired, they are kept, and nothing is sent.
 - **An event can be for one consumer only,** such as the answer to its question (`NewEvent::only_for`). `Events::consumer`
   says first whether that consumer receives this kind of event.
+- **A connector can read more than what consumers listen to,** such as the rooms where people answer it
+  (`Events::with_targets`). `SignedFiles::accesses` says what each caller may still do, long after its call.
 - **What the connector has to remember,** such as the questions that it asked, goes in `Notes`: the same file, so the same
   encryption and backups. The keys of the notes are readable.
 - `Events::status` says for the health page how many wait, since when, and why the last push failed.

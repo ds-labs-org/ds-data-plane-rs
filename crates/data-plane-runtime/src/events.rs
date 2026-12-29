@@ -102,6 +102,7 @@ pub struct Events {
     memory: Arc<Memory>,
     http: reqwest::Client,
     limit: u64,
+    read_too: Box<dyn Fn() -> HashSet<String> + Send + Sync>,
     /// New events wait.
     added: Notify,
     failures: Mutex<HashMap<Queue, Failure>>,
@@ -131,6 +132,7 @@ impl Events {
             memory,
             http,
             limit: EVENT_LIMIT,
+            read_too: Box::new(HashSet::new),
             added: Notify::new(),
             failures: Mutex::default(),
         })
@@ -141,12 +143,22 @@ impl Events {
         self
     }
 
+    /// Other targets that the connector reads, for itself: where it waits for an answer that no
+    /// consumer receives. Asked each time, and their positions are kept.
+    pub fn with_targets(
+        mut self,
+        targets: impl Fn() -> HashSet<String> + Send + Sync + 'static,
+    ) -> Self {
+        self.read_too = Box::new(targets);
+        self
+    }
+
     /// What the connector has to read in the tool, such as rooms: the targets of the assets that
-    /// somebody listens to. `None`: not known now, so read nothing.
+    /// somebody listens to, and those of [`Self::with_targets`]. `None`: not known now, so read nothing.
     pub fn targets(&self) -> Option<HashSet<String>> {
         let subscriptions = self.source.subscriptions()?;
         let targets = subscriptions.into_iter().map(|s| s.access.asset.target);
-        Some(targets.collect())
+        Some(targets.chain((self.read_too)()).collect())
     }
 
     /// The access of this consumer, if it receives events of this kind now. For a connector that has
@@ -253,7 +265,8 @@ impl Events {
         let kept: HashSet<Queue> = subscriptions.iter().map(|s| queue_of(&s.access)).collect();
         self.failures().retain(|queue, _| kept.contains(queue));
         let targets = subscriptions.iter();
-        let targets = targets.map(|s| s.access.asset.target.clone()).collect();
+        let targets = targets.map(|s| s.access.asset.target.clone());
+        let targets = targets.chain((self.read_too)()).collect();
         let memory = self.memory.clone();
         let looked = blocking(move || {
             let forgotten = memory.keep_queues(&kept, &targets)?;
