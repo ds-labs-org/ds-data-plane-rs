@@ -318,7 +318,7 @@ checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 [[package]]
 name = "contreforts-core"
 version = "0.1.0"
-source = "git+https://github.com/contreforts-ai/contreforts-core?rev=eb0b1a73d87f3a18271b9f47d13f21ee8b0e85cf#eb0b1a73d87f3a18271b9f47d13f21ee8b0e85cf"
+source = "git+https://github.com/contreforts-ai/contreforts-core?rev=99061739badaac7a43624267e104ac277aca3489#99061739badaac7a43624267e104ac277aca3489"
 dependencies = [
  "async-trait",
  "chrono",

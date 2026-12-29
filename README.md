@@ -71,7 +71,7 @@ file for each data plane and signs it:
   "proxy": "matrix", "number": 12,
   "issued": "2026-12-29T08:00:00Z", "expires": "2027-01-28T08:00:00Z",
   "callers": [{ "name": "engine", "key": { "kty": "OKP", "crv": "Ed25519", "x": "…" } }],
-  "assets": [{ "id": "support", "target": "!abc:example.org", "operations": ["matrix.notify@1"] }],
+  "assets": [{ "id": "support", "target": "!abc:example.org", "operations": ["matrix.notify@1"], "settings": {} }],
   "agreements": [{
     "caller": "engine", "asset": "support",
     "policy": { "permission": [{ "action": "create" }] }
@@ -92,6 +92,8 @@ sign-agreements pipeline.pem agreements.json > agreements.jws
   same name and keys would take each other's files and tokens.
 - **A refused file changes nothing:** the last good one stays in use until it expires. After that, nothing
   is allowed. The log warns 7 days before.
+- **`settings`** can be left out. The connector reads them, and the data plane passes them on unread. The
+  file is signed but not encrypted, so a secret never goes there.
 - **A change needs no restart** (`SignedFiles::watch`).
 - **The last number is in the memory of calls.** After a restore, `Memory::agreements_at_least` tells it
   the number of the last file signed. Otherwise an older one would pass.

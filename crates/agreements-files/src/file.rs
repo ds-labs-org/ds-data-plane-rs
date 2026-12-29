@@ -5,7 +5,7 @@ use data_plane_runtime::{Asset, OdrlPolicy, OperationRef};
 use jsonwebtoken::jwk::Jwk;
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 /// In the header of the signature, so that nothing else signed with this key passes for a file.
 const TYPE: &str = "contreforts-agreements";
@@ -73,6 +73,9 @@ pub struct AssetEntry {
     pub target: String,
     /// Each as `matrix.notify@1`.
     pub operations: Vec<String>,
+    /// For the connector. Only signed, not encrypted: no secret here.
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub settings: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -187,6 +190,7 @@ impl AgreementsFile {
                 id: entry.id.clone(),
                 target: entry.target,
                 operations,
+                settings: entry.settings,
             };
             if assets.insert(entry.id.clone(), asset).is_some() {
                 return Err(format!("the asset {} is there twice", entry.id));

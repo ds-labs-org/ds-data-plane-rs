@@ -112,7 +112,9 @@ async fn opens(files: &SignedFiles, token: &str) -> bool {
 #[tokio::test]
 async fn a_token_opens_one_asset_of_its_caller() {
     let case = Case::new();
-    let files = case.open_with(&content(1));
+    let mut content = content(1);
+    content["assets"][1]["settings"] = json!({ "language": "fr" });
+    let files = case.open_with(&content);
     let access = files
         .access(&token("engine", "sales", ENGINE))
         .await
@@ -120,6 +122,7 @@ async fn a_token_opens_one_asset_of_its_caller() {
     assert_eq!(access.caller, "engine");
     assert_eq!(access.asset.id, "sales");
     assert_eq!(access.asset.target, "!sales");
+    assert_eq!(access.asset.settings["language"], "fr");
     assert_eq!(access.asset.operations[0].to_string(), "matrix.notify@1");
     assert!(opens(&files, &token("agent", "support", AGENT)).await);
 
@@ -214,9 +217,10 @@ fn a_file_that_is_refused() {
         with(&|c| c["issued"] = days(1)),
         FileError::Future(_)
     ));
-    let changes: [&dyn Fn(&mut Value); 14] = [
+    let changes: [&dyn Fn(&mut Value); 15] = [
         &|c| c["events"] = json!([]),
         &|c| c["assets"][0]["setings"] = json!({}),
+        &|c| c["assets"][0]["settings"] = json!("fr"),
         &|c| c["assets"][0]["operations"] = json!(["matrix.notify"]),
         &|c| c["assets"][1]["id"] = "support".into(),
         &|c| c["callers"][0]["key"]["d"] = "AAAA".into(),

@@ -57,9 +57,12 @@ impl Operation for Fake {
         match input.order.as_str() {
             Some("panic") => panic!("a fault of the connector"),
             Some("undeclared") => Err(OperationError::business("OTHER", "text")),
-            _ => Ok(Output {
-                target: cx.target.clone(),
-            }),
+            _ => {
+                assert_eq!(cx.settings["room"], cx.target);
+                Ok(Output {
+                    target: cx.target.clone(),
+                })
+            }
         }
     }
 }
@@ -78,6 +81,9 @@ impl AgreementSource for Source {
                 id: format!("urn:{token}"),
                 target: format!("target of {token}"),
                 operations: vec!["fake.write@1".parse().map_err(Refusal::CannotVerify)?],
+                settings: [("room".to_owned(), json!(format!("target of {token}")))]
+                    .into_iter()
+                    .collect(),
             },
             policy: Value::Null,
         })
