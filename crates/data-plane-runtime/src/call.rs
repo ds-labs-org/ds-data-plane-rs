@@ -93,6 +93,8 @@ impl DataPlane {
             prepared,
             context: CallContext {
                 idempotency_key: key_for_the_tool(&access.caller, &request),
+                caller: access.caller.clone(),
+                asset: access.asset.id.clone(),
                 target: access.asset.target.clone(),
                 settings: access.asset.settings.clone(),
                 deadline: Instant::now() + served.document.max_timeout,

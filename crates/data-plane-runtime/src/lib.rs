@@ -27,9 +27,10 @@ pub use agreements::{
 };
 pub use call::DataPlane;
 pub use events::{
-    EVENT_ACTION, EVENT_LIMIT, Events, NewEvent, NotAccepted, QueueStatus, Subscription,
+    EVENT_ACTION, EVENT_LIMIT, Events, NewEvent, NotAccepted, QueueStatus, Recipient, Subscription,
     Subscriptions,
 };
+pub use memory::notes::Notes;
 pub use memory::{Memory, MemoryError, RETENTION};
 pub use operations::{EventMeta, NotRegistered, Operations, RegistrationError};
 pub use policy::OdrlPolicy;

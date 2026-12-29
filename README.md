@@ -78,6 +78,10 @@ Authorization: Bearer <a token signed by the data plane>
   consumers then wait too. An event is never dropped for its age.
 - **An access that is withdrawn takes its queue with it:** the events that wait are forgotten. When the agreements
   have only expired, they are kept, and nothing is sent.
+- **An event can be for one consumer only,** such as the answer to its question (`NewEvent::only_for`). `Events::consumer`
+  says first whether that consumer receives this kind of event.
+- **What the connector has to remember,** such as the questions that it asked, goes in `Notes`: the same file, so the same
+  encryption and backups. The keys of the notes are readable.
 - `Events::status` says for the health page how many wait, since when, and why the last push failed.
 
 The policy has to permit `read`, and is looked at again before each push. `Operations::register_event` puts a kind of

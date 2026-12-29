@@ -11,6 +11,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use reqwest::StatusCode;
 use reqwest::redirect;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::Notify;
@@ -60,6 +61,16 @@ pub struct NewEvent {
     pub source_id: String,
     pub time: DateTime<Utc>,
     pub data: Value,
+    /// For one consumer only, such as the answer to its question. `None`: for each one that receives
+    /// this kind of event.
+    pub only_for: Option<Recipient>,
+}
+
+/// A caller, for one asset.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Recipient {
+    pub caller: String,
+    pub asset: String,
 }
 
 /// The connector must stop reading, and give the same events again later.
@@ -138,6 +149,16 @@ impl Events {
         Some(targets.collect())
     }
 
+    /// The access of this consumer, if it receives events of this kind now. For a connector that has
+    /// something for it alone: without an access, nobody would get it.
+    pub fn consumer(&self, of: &Recipient, kind: &OperationRef) -> Option<Access> {
+        let subscriptions = self.source.subscriptions()?.into_iter();
+        let mut accesses = subscriptions.map(|s| s.access);
+        accesses.find(|a| {
+            a.caller == of.caller && a.asset.id == of.asset && a.asset.events.contains(kind)
+        })
+    }
+
     /// How far `target` was read, as given to [`Self::accept`]. `None` the first time, and when
     /// nobody listened to it for a while: start from now.
     pub async fn position(&self, target: &str) -> Result<Option<String>, MemoryError> {
@@ -163,7 +184,7 @@ impl Events {
             let queue = queue_of(access);
             let wanted = events
                 .iter()
-                .filter(|e| access.asset.events.contains(&e.kind));
+                .filter(|e| access.asset.events.contains(&e.kind) && e.is_for(access));
             queued.extend(wanted.map(|e| (queue.clone(), event(&access.asset.id, e))));
         }
         let (memory, limit) = (self.memory.clone(), self.limit);
@@ -356,6 +377,13 @@ impl Events {
 
     fn failures(&self) -> std::sync::MutexGuard<'_, HashMap<Queue, Failure>> {
         self.failures.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl NewEvent {
+    fn is_for(&self, access: &Access) -> bool {
+        let only = self.only_for.as_ref();
+        only.is_none_or(|r| r.caller == access.caller && r.asset == access.asset.id)
     }
 }
 
