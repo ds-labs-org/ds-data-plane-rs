@@ -67,6 +67,7 @@ async fn the_signed_files_follow_the_call() {
             operations: ["write", "write-safe", "read"]
                 .map(|o| format!("conformance.{o}@1"))
                 .into(),
+            settings: Default::default(),
         }],
         agreements: callers
             .map(|(name, _)| Agreement {

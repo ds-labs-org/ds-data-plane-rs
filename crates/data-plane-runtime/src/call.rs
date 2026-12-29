@@ -94,6 +94,7 @@ impl DataPlane {
             context: CallContext {
                 idempotency_key: request.key.clone(),
                 target: access.asset.target.clone(),
+                settings: access.asset.settings.clone(),
                 deadline: Instant::now() + served.document.max_timeout,
             },
         };

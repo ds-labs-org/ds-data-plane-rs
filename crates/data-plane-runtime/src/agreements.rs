@@ -3,7 +3,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 /// Finds the access behind a token.
 #[async_trait::async_trait]
@@ -35,6 +35,8 @@ pub struct Asset {
     /// What the asset is in the tool, such as a room. Never told to the caller.
     pub target: String,
     pub operations: Vec<OperationRef>,
+    /// For the connector, which reads them. No secret here: an error may show one of them to the caller.
+    pub settings: Map<String, Value>,
 }
 
 /// An operation in one version, written `matrix.notify@1`.

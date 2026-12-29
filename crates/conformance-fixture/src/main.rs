@@ -117,6 +117,7 @@ impl AgreementSource for Names {
                     .map(|m| format!("{}@{}", m.name, m.version).parse())
                     .collect::<Result<_, _>>()
                     .map_err(Refusal::CannotVerify)?,
+                settings: Default::default(),
             },
             policy: Value::Null,
         })
