@@ -3,7 +3,9 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use data_plane_runtime::{Access, AgreementSource, Memory, Refusal, Subscription, Subscriptions};
+use data_plane_runtime::{
+    Access, AgreementSource, Asset, Memory, Refusal, Subscription, Subscriptions,
+};
 use jsonwebtoken::dangerous::insecure_decode_claims;
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
@@ -28,7 +30,12 @@ pub struct Settings {
     /// The key of this data plane, Ed25519, which signs the tokens of the events that it pushes.
     /// Without it, a file with consumers of events is refused.
     pub event_key: Option<EncodingKey>,
+    /// What the connector asks of all the assets of a file, of their targets and their settings.
+    /// With an error, which goes in the log, the file is refused.
+    pub check: Option<CheckAssets>,
 }
+
+pub type CheckAssets = fn(&[Asset]) -> Result<(), String>;
 
 /// The agreements of the last good file.
 #[derive(Clone)]
@@ -41,6 +48,7 @@ struct Inner {
     data_plane: String,
     keys: Vec<DecodingKey>,
     event_key: Option<EncodingKey>,
+    check: Option<CheckAssets>,
     memory: Arc<Memory>,
     current: RwLock<Arc<Current>>,
     /// One at a time: of two, the older file could be the one left in use.
@@ -86,6 +94,7 @@ impl SignedFiles {
             &settings.data_plane,
             &keys,
             events,
+            settings.check,
             &memory,
             None,
         )?
@@ -97,6 +106,7 @@ impl SignedFiles {
                 data_plane: settings.data_plane,
                 keys,
                 event_key: settings.event_key,
+                check: settings.check,
                 memory,
                 current: RwLock::new(Arc::new(current)),
                 reloading: Mutex::new(()),
@@ -118,6 +128,7 @@ impl SignedFiles {
             &inner.data_plane,
             &inner.keys,
             inner.event_key.is_some(),
+            inner.check,
             &inner.memory,
             known,
         )?
@@ -281,6 +292,7 @@ fn load(
     data_plane: &str,
     keys: &[DecodingKey],
     events: bool,
+    check: Option<CheckAssets>,
     memory: &Memory,
     known: Option<[u8; 32]>,
 ) -> Result<Option<Current>, FileError> {
@@ -294,6 +306,9 @@ fn load(
     if !events && !agreements.subscriptions.is_empty() {
         let missing = "it has consumers of events, and this data plane no key to sign them with";
         return Err(FileError::Content(missing.into()));
+    }
+    if let Some(check) = check {
+        check(&agreements.assets).map_err(FileError::Content)?;
     }
     // Last: a file refused for another reason doesn't use its number.
     if !memory.accept_agreements(agreements.number, &digest)? {

@@ -136,6 +136,7 @@ impl Case {
             data_plane: "matrix".into(),
             keys: vec![public(PIPELINE)],
             event_key: Some(key(DATA_PLANE)),
+            check: None,
         };
         let files = SignedFiles::open(settings, memory.clone()).unwrap();
         let events = Events::new(files.clone(), OdrlPolicy, memory).unwrap();

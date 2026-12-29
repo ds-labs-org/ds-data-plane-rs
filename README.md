@@ -120,7 +120,8 @@ sign-agreements pipeline.pem agreements.json > agreements.jws
   same name and keys would take each other's files and tokens.
 - **A refused file changes nothing:** the last good one stays in use until it expires. After that, nothing
   is allowed. The log warns 7 days before.
-- **`settings`** can be left out. The connector reads them, and the data plane passes them on unread. The
+- **`settings`** can be left out. Only the connector reads them. It can give a check of all the assets
+  (`Settings::check`), and a file that fails it is refused; `sign-agreements` doesn't know this check. The
   file is signed but not encrypted, so a secret never goes there.
 - **Events:** an asset names the kinds that it gives, `"events": ["matrix.message@1"]`, and the file who receives
   them: `"events": [{ "caller": "engine", "asset": "support", "push": "https://engine.example/events" }]`. The
