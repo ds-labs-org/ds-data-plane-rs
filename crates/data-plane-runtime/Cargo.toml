@@ -16,6 +16,8 @@ contreforts-core.workspace = true
 jsonschema.workspace = true
 odrl-engine.workspace = true
 redb.workspace = true
+reqwest.workspace = true
+schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -24,6 +26,4 @@ tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-reqwest.workspace = true
-schemars.workspace = true
 tempfile.workspace = true

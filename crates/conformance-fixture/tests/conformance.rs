@@ -67,6 +67,7 @@ async fn the_signed_files_follow_the_call() {
             operations: ["write", "write-safe", "read"]
                 .map(|o| format!("conformance.{o}@1"))
                 .into(),
+            events: vec![],
             settings: Default::default(),
         }],
         agreements: callers
@@ -79,6 +80,7 @@ async fn the_signed_files_follow_the_call() {
                 },
             })
             .into(),
+        events: vec![],
     };
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("agreements");

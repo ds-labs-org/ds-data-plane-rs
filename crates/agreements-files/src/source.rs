@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use data_plane_runtime::{Access, AgreementSource, Memory, Refusal};
+use data_plane_runtime::{Access, AgreementSource, Memory, Refusal, Subscription, Subscriptions};
 use jsonwebtoken::dangerous::insecure_decode_claims;
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
@@ -25,6 +25,9 @@ pub struct Settings {
     pub data_plane: String,
     /// The keys of the pipeline. Two while it changes its key.
     pub keys: Vec<PublicKey>,
+    /// The key of this data plane, Ed25519, which signs the tokens of the events that it pushes.
+    /// Without it, a file with consumers of events is refused.
+    pub event_key: Option<EncodingKey>,
 }
 
 /// The agreements of the last good file.
@@ -37,6 +40,7 @@ struct Inner {
     file: PathBuf,
     data_plane: String,
     keys: Vec<DecodingKey>,
+    event_key: Option<EncodingKey>,
     memory: Arc<Memory>,
     current: RwLock<Arc<Current>>,
     /// One at a time: of two, the older file could be the one left in use.
@@ -58,12 +62,14 @@ pub struct Status {
     pub expires_soon: bool,
 }
 
-/// What a caller signs. The asset is in it because the file may open several to one caller.
+/// In the header of a token of event, so that it doesn't pass for the one of a call.
+const EVENT_TOKEN: &str = "contreforts-event";
+const EVENT_TOKEN_LIFE: TimeDelta = TimeDelta::minutes(5);
+
+/// What a caller signs, or this data plane for an event: `iss` is who signs, `aud` who receives. The asset is in it because the file may open several to one caller.
 #[derive(Serialize, Deserialize)]
 struct Claims {
-    /// The name of the caller in the file.
     iss: String,
-    /// The name of the data plane.
     aud: String,
     asset: String,
     exp: i64,
@@ -74,14 +80,23 @@ impl SignedFiles {
     pub fn open(settings: Settings, memory: Arc<Memory>) -> Result<Self, FileError> {
         let keys = settings.keys.iter().map(PublicKey::decoding);
         let keys: Vec<DecodingKey> = keys.collect::<Result<_, _>>().map_err(FileError::Content)?;
-        let current = load(&settings.file, &settings.data_plane, &keys, &memory, None)?
-            .ok_or(FileError::Signature)?;
+        let events = settings.event_key.is_some();
+        let current = load(
+            &settings.file,
+            &settings.data_plane,
+            &keys,
+            events,
+            &memory,
+            None,
+        )?
+        .ok_or(FileError::Signature)?;
         tracing::info!(number = current.agreements.number, expires = %current.agreements.expires, "agreements read");
         Ok(Self {
             inner: Arc::new(Inner {
                 file: settings.file,
                 data_plane: settings.data_plane,
                 keys,
+                event_key: settings.event_key,
                 memory,
                 current: RwLock::new(Arc::new(current)),
                 reloading: Mutex::new(()),
@@ -102,6 +117,7 @@ impl SignedFiles {
             &inner.file,
             &inner.data_plane,
             &inner.keys,
+            inner.event_key.is_some(),
             &inner.memory,
             known,
         )?
@@ -216,11 +232,55 @@ impl AgreementSource for SignedFiles {
     }
 }
 
+impl Subscriptions for SignedFiles {
+    fn subscriptions(&self) -> Option<Vec<Subscription>> {
+        let current = self.current();
+        // Expired, it says nothing of who has an access now.
+        (current.agreements.expires > Utc::now()).then(|| current.agreements.subscriptions.clone())
+    }
+
+    fn token(&self, subscription: &Subscription) -> Result<String, String> {
+        let key = self.inner.event_key.as_ref();
+        let claims = Claims {
+            iss: self.inner.data_plane.clone(),
+            aud: subscription.access.caller.clone(),
+            asset: subscription.access.asset.id.clone(),
+            exp: (Utc::now() + EVENT_TOKEN_LIFE).timestamp(),
+        };
+        let mut header = Header::new(Algorithm::EdDSA);
+        header.typ = Some(EVENT_TOKEN.into());
+        jsonwebtoken::encode(&header, &claims, key.ok_or("no key to sign with")?)
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// For a consumer: checks the token of an event pushed by `data_plane`, whose key is `key`, and
+/// gives the asset. It has to be the `asset` of the event.
+pub fn check_event_token(
+    token: &str,
+    data_plane: &str,
+    consumer: &str,
+    key: &PublicKey,
+) -> Result<String, String> {
+    let mut validation = Validation::new(Algorithm::EdDSA);
+    validation.set_audience(&[consumer]);
+    validation.set_issuer(&[data_plane]);
+    validation.set_required_spec_claims(&["iss", "aud", "exp"]);
+    validation.leeway = LEEWAY.num_seconds().unsigned_abs();
+    let data = jsonwebtoken::decode::<Claims>(token, &key.decoding()?, &validation)
+        .map_err(|e| e.to_string())?;
+    match data.header.typ.as_deref() {
+        Some(EVENT_TOKEN) => Ok(data.claims.asset),
+        _ => Err("it isn't the token of an event".into()),
+    }
+}
+
 /// The agreements of the file, or `None` if it is the one `known`.
 fn load(
     file: &PathBuf,
     data_plane: &str,
     keys: &[DecodingKey],
+    events: bool,
     memory: &Memory,
     known: Option<[u8; 32]>,
 ) -> Result<Option<Current>, FileError> {
@@ -231,6 +291,10 @@ fn load(
         return Ok(None);
     }
     let agreements = verify(signed, keys)?.check(data_plane, Utc::now())?;
+    if !events && !agreements.subscriptions.is_empty() {
+        let missing = "it has consumers of events, and this data plane no key to sign them with";
+        return Err(FileError::Content(missing.into()));
+    }
     // Last: a file refused for another reason doesn't use its number.
     if !memory.accept_agreements(agreements.number, &digest)? {
         return Err(FileError::Number(agreements.number));
