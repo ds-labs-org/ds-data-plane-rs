@@ -92,7 +92,7 @@ impl DataPlane {
             document: served.document.clone(),
             prepared,
             context: CallContext {
-                idempotency_key: request.key.clone(),
+                idempotency_key: key_for_the_tool(&access.caller, &request),
                 target: access.asset.target.clone(),
                 settings: access.asset.settings.clone(),
                 deadline: Instant::now() + served.document.max_timeout,
@@ -327,6 +327,15 @@ async fn blocking<T: Send + 'static>(
     tokio::task::spawn_blocking(work)
         .await
         .unwrap_or_else(|e| Err(MemoryError::Stopped(e.to_string())))
+}
+
+/// The same at every try of one call, and of this call alone. The tool can't tell the callers and
+/// the operations apart: with the key as received, it would take the calls of two for one, and the
+/// second write would be lost.
+fn key_for_the_tool(caller: &str, request: &Request) -> String {
+    let mut hash = Sha256::new();
+    feed(&mut hash, &json!([caller, request.operation, request.key]));
+    format!("{:x}", hash.finalize())
 }
 
 /// What makes two calls with one key the same: everything but the mandates. The asset is in it,

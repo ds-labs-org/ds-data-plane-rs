@@ -53,7 +53,9 @@ The asset has the target `the-target` and these operations, in version 1:
 
 Their input is `text`, a string of 100 characters at most, and `target`, a string that may be absent.
 No other field is accepted. Their output is `{ "text": … }`, and their only business error is
-`NOT_FOUND`. Each one sends `{ "key", "text" }` to the tool with `POST /act`, and reads its answer:
+`NOT_FOUND`. Each one sends `{ "key", "text" }` to the tool with `POST /act`, and reads its answer. This `key` is
+the same at every try of a call, and never the same for two callers or two operations, whatever `key` they gave:
+the tool would take their calls for one.
 
 | The tool | The operation |
 |---|---|
