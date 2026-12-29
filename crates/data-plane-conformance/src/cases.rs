@@ -437,7 +437,10 @@ async fn a_key_of_another_caller(subject: Subject) -> Checked {
     caller.done(&call, false).await?;
     let other = call.by(&subject.tokens.other_caller);
     caller.done(&other, false).await?;
-    caller.requests(2)
+    caller.done(&caller.new_call(SAFE), false).await?;
+    caller.requests(3)?;
+    // The tool knows a key, but nothing of the callers and operations: it must not get the same one.
+    caller.acts(3)
 }
 
 async fn a_request_that_cannot_be_read(subject: Subject) -> Checked {
