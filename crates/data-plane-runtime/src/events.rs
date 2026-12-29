@@ -138,7 +138,8 @@ impl Events {
         Some(targets.collect())
     }
 
-    /// How far `target` was read, as given to [`Self::accept`]. `None` the first time.
+    /// How far `target` was read, as given to [`Self::accept`]. `None` the first time, and when
+    /// nobody listened to it for a while: start from now.
     pub async fn position(&self, target: &str) -> Result<Option<String>, MemoryError> {
         let (memory, target) = (self.memory.clone(), target.to_owned());
         blocking(move || memory.position(&target)).await
@@ -230,9 +231,11 @@ impl Events {
         };
         let kept: HashSet<Queue> = subscriptions.iter().map(|s| queue_of(&s.access)).collect();
         self.failures().retain(|queue, _| kept.contains(queue));
+        let targets = subscriptions.iter();
+        let targets = targets.map(|s| s.access.asset.target.clone()).collect();
         let memory = self.memory.clone();
         let looked = blocking(move || {
-            let forgotten = memory.keep_queues(&kept)?;
+            let forgotten = memory.keep_queues(&kept, &targets)?;
             let mut waiting = HashSet::new();
             for queue in kept {
                 if memory.waiting(&queue)? > 0 {

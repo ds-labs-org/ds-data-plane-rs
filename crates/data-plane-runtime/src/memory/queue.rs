@@ -201,10 +201,12 @@ impl Memory {
         Ok(())
     }
 
-    /// Forgets the events of every other queue, and says how many of each.
+    /// Forgets the events of every other queue, and says how many of each. Forgets the positions in
+    /// what isn't in `sources` too: whoever listens there later doesn't get what was said meanwhile.
     pub(crate) fn keep_queues(
         &self,
         kept: &HashSet<Queue>,
+        sources: &HashSet<String>,
     ) -> Result<Vec<(Queue, u64)>, MemoryError> {
         let mut others = vec![];
         {
@@ -221,6 +223,21 @@ impl Memory {
                     others.push(queue);
                 }
             }
+        }
+        let gone = |source: &[u8]| !sources.iter().any(|s| s.as_bytes() == source);
+        let mut old = vec![];
+        for entry in self.db.begin_read()?.open_table(POSITIONS)?.iter()? {
+            let source = entry?.0;
+            if gone(source.value()) {
+                old.push(source.value().to_vec());
+            }
+        }
+        if !old.is_empty() {
+            let write = self.db.begin_write()?;
+            for source in old {
+                write.open_table(POSITIONS)?.remove(source.as_slice())?;
+            }
+            write.commit()?;
         }
         let mut forgotten = vec![];
         for queue in others {
@@ -322,7 +339,11 @@ mod tests {
         }
         let old = memory.first(&all[0]).unwrap().unwrap();
         let kept = HashSet::from([all[1].clone()]);
-        let forgotten = memory.keep_queues(&kept).unwrap();
+        let read = HashSet::from(["!room".to_owned()]);
+        let forgotten = memory.keep_queues(&kept, &read).unwrap();
+        assert!(memory.position("!room").unwrap().is_some());
+        memory.keep_queues(&kept, &HashSet::new()).unwrap();
+        assert_eq!(memory.position("!room").unwrap(), None);
         assert_eq!(forgotten, [(all[0].clone(), 2), (all[2].clone(), 2)]);
         assert_eq!(ids(&memory, &all[1]), ["1", "2"]);
         assert_eq!(ids(&memory, &all[2]), [""; 0]);
