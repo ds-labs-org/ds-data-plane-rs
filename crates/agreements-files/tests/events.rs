@@ -128,17 +128,20 @@ impl Case {
         std::fs::write(self.file(), sign(&file, &key(PIPELINE)).unwrap()).unwrap();
     }
 
-    fn open(&self) -> (Arc<Events>, SignedFiles, JoinHandle<()>) {
-        let memory = Memory::open(self.dir.path().join("memory"), &[1; 32]).unwrap();
-        let memory = Arc::new(memory);
-        let settings = Settings {
+    fn settings(&self) -> Settings {
+        Settings {
             file: self.file(),
             data_plane: "matrix".into(),
             keys: vec![public(PIPELINE)],
             event_key: Some(key(DATA_PLANE)),
             check: None,
-        };
-        let files = SignedFiles::open(settings, memory.clone()).unwrap();
+        }
+    }
+
+    fn open(&self) -> (Arc<Events>, SignedFiles, JoinHandle<()>) {
+        let memory = Memory::open(self.dir.path().join("memory"), &[1; 32]).unwrap();
+        let memory = Arc::new(memory);
+        let files = SignedFiles::open(self.settings(), memory.clone()).unwrap();
         let events = Events::new(files.clone(), OdrlPolicy, memory).unwrap();
         let events = Arc::new(events.with_limit(3));
         let delivery = tokio::spawn(events.clone().deliver());
@@ -303,6 +306,51 @@ async fn without_an_agreement_nothing_is_sent() {
     let refused = events.accept(ROOM, &[message("c")], "c").await;
     assert!(matches!(refused, Err(NotAccepted::Unknown)));
     assert_eq!((events.targets(), engine.count()), (None, 1));
+    assert_eq!(files.accesses(), None);
+}
+
+/// Such as a room where people answer the connector itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_target_can_be_read_without_a_consumer() {
+    let case = Case::new();
+    case.sign(
+        1,
+        TimeDelta::days(30),
+        &[("engine", "http://127.0.0.1:1", 1, "read")],
+    );
+    let memory = Memory::open(case.dir.path().join("memory"), &[1; 32]).unwrap();
+    let memory = Arc::new(memory);
+    let files = SignedFiles::open(case.settings(), memory.clone()).unwrap();
+    let accesses = files.accesses().unwrap();
+    assert_eq!(accesses.len(), 1);
+    assert_eq!(
+        (&*accesses[0].caller, &*accesses[0].asset.target),
+        ("engine", ROOM)
+    );
+
+    let events = Events::new(files, OdrlPolicy, memory).unwrap();
+    let events = Arc::new(events.with_targets(|| ["!tasks".to_owned()].into()));
+    assert_eq!(
+        events.targets().unwrap(),
+        ["!tasks".to_owned(), ROOM.to_owned()].into()
+    );
+    for target in ["!tasks", "!sales"] {
+        events.accept(target, &[], "p").await.unwrap();
+    }
+    // It first forgets what nobody reads.
+    let delivery = tokio::spawn(events.clone().deliver());
+    for _ in 0..100 {
+        if events.position("!sales").await.unwrap().is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(events.position("!sales").await.unwrap(), None);
+    assert_eq!(
+        events.position("!tasks").await.unwrap().as_deref(),
+        Some("p")
+    );
+    delivery.abort();
 }
 
 /// Counts how often the agreements are looked at.
