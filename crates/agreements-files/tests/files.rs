@@ -282,7 +282,7 @@ fn a_file_that_is_refused() {
         &|c| c["agreements"][0]["caller"] = "nobody".into(),
         &|c| c["agreements"][0]["asset"] = "none".into(),
         &|c| c["agreements"][1]["asset"] = "support".into(),
-        &|c| c["agreements"][0]["policy"]["permission"][0]["duty"] = json!([]),
+        &|c| c["agreements"][0]["policy"]["permission"][0]["duty"] = json!([{ "action": "use" }]),
         &|c| c["assets"][0]["events"] = json!(["matrix.message"]),
         &|c| {
             listen(c, "engine", "support", "https://engine.example/events");

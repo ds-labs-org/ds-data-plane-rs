@@ -97,6 +97,10 @@ The runtime asks an `AgreementSource` what a token opens: one asset, its operati
 a prohibition wins. The only condition so far is on `dateTime`. A policy with anything unknown in it is
 refused, because without that part it could allow more.
 
+The policy is ODRL in JSON-LD, and the engine's strict reader reads it. Without a `@context`, `create` and the
+other actions of ADR 0011 are those of our profile, `https://contreforts.ds-labs.org/ontologies/actions#create`;
+`read` and `use` are ODRL's. An empty list is refused, since it could be taken for "any". A date has its offset.
+
 `agreements-files` is the source for an installation without a dataspace. The deployment pipeline writes one
 file for each data plane and signs it:
 

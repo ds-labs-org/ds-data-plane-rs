@@ -26,7 +26,8 @@ chrono = { version = "0.4", features = ["serde"] }
 jsonschema = { version = "0.68", default-features = false }
 jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto", "use_pem"] }
 # The version that ds-control-plane-rs decides with.
-odrl-engine = { package = "engine", git = "https://github.com/ds-labs-org/ds-odrl-engine-rs", rev = "73a6a80feeae7817d4e68bf766faa8ab421467bd" }
+odrl-engine = { package = "engine", git = "https://github.com/ds-labs-org/ds-odrl-engine-rs", rev = "259958040ab2821b074663aa2ac5ca5de7e9d6e8" }
+dsp-odrl-adapter = { git = "https://github.com/ds-labs-org/ds-odrl-engine-rs", rev = "259958040ab2821b074663aa2ac5ca5de7e9d6e8", features = ["dsp-ingest"] }
 redb = "5"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 schemars = "1"

@@ -561,6 +561,7 @@ dependencies = [
  "chacha20poly1305",
  "chrono",
  "contreforts-core",
+ "dsp-odrl-adapter",
  "engine",
  "jsonschema",
  "redb",
@@ -715,6 +716,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "dsp-odrl-adapter"
+version = "0.1.0"
+source = "git+https://github.com/ds-labs-org/ds-odrl-engine-rs?rev=259958040ab2821b074663aa2ac5ca5de7e9d6e8#259958040ab2821b074663aa2ac5ca5de7e9d6e8"
+dependencies = [
+ "engine",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "dunce"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -804,7 +815,7 @@ dependencies = [
 [[package]]
 name = "engine"
 version = "0.1.0"
-source = "git+https://github.com/ds-labs-org/ds-odrl-engine-rs?rev=73a6a80feeae7817d4e68bf766faa8ab421467bd#73a6a80feeae7817d4e68bf766faa8ab421467bd"
+source = "git+https://github.com/ds-labs-org/ds-odrl-engine-rs?rev=259958040ab2821b074663aa2ac5ca5de7e9d6e8#259958040ab2821b074663aa2ac5ca5de7e9d6e8"
 dependencies = [
  "serde",
  "serde_json",
