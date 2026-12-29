@@ -69,6 +69,28 @@ impl Operations {
                         "default": problem()
                     }
                 }
+            }, "/assets": {
+                "get": {
+                    "operationId": "assets",
+                    "summary": "The assets that the caller may use",
+                    "description": "With an access token of one asset, this one only.",
+                    "responses": {
+                        "200": answer("Each with its published operations", json!({
+                            "type": "object",
+                            "required": ["assets"],
+                            "properties": { "assets": { "type": "array", "items": {
+                                "type": "object",
+                                "required": ["asset", "operations", "events"],
+                                "properties": {
+                                    "asset": { "type": "string" },
+                                    "operations": { "type": "array", "items": { "type": "object" } },
+                                    "events": { "type": "array", "items": { "type": "string" } }
+                                }
+                            } } }
+                        })),
+                        "default": problem()
+                    }
+                }
             } },
             "components": { "securitySchemes": { "accessToken": { "type": "http", "scheme": "bearer" } } },
             OPERATIONS: documents,

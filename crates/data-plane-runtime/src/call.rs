@@ -128,14 +128,28 @@ impl DataPlane {
         token: Option<&str>,
     ) -> Result<(String, Vec<OperationDocument>), Problem> {
         let access = self.access(token).await?;
-        let documents = access
-            .asset
-            .operations
-            .iter()
+        let documents = self.documents_of(&access);
+        Ok((access.asset.id, documents))
+    }
+
+    /// Each asset that the caller may use, with its operations and the kinds of its events. Its target
+    /// isn't told.
+    pub(crate) async fn assets(&self, token: Option<&str>) -> Result<Vec<Value>, Problem> {
+        let accesses = self.source.accesses_of(bearer(token)?).await?;
+        let asset = |access: &Access| {
+            let events: Vec<String> = access.asset.events.iter().map(|e| e.to_string()).collect();
+            json!({ "asset": access.asset.id, "operations": self.documents_of(access), "events": events })
+        };
+        Ok(accesses.iter().map(asset).collect())
+    }
+
+    /// As they are served now.
+    fn documents_of(&self, access: &Access) -> Vec<OperationDocument> {
+        let operations = access.asset.operations.iter();
+        operations
             .filter_map(|o| self.operations.get(&o.name, o.version))
             .map(|served| served.document.clone())
-            .collect();
-        Ok((access.asset.id, documents))
+            .collect()
     }
 
     /// Forgets the calls that are too old.
@@ -149,8 +163,7 @@ impl DataPlane {
     }
 
     async fn access(&self, token: Option<&str>) -> Result<Access, Problem> {
-        let token = token.ok_or_else(|| Refusal::Token("no bearer token".into()))?;
-        Ok(self.source.access(token).await?)
+        Ok(self.source.access(bearer(token)?).await?)
     }
 
     fn served(&self, access: &Access, request: &Request) -> Result<&Served, Problem> {
@@ -221,6 +234,10 @@ fn check_input(served: &Served, access: &Access, input: &Value) -> Result<Prepar
         )]));
     }
     Ok(prepared)
+}
+
+fn bearer(token: Option<&str>) -> Result<&str, Refusal> {
+    token.ok_or_else(|| Refusal::Token("no bearer token".into()))
 }
 
 struct Run {

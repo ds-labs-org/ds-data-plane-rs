@@ -8,7 +8,7 @@ use axum::extract::rejection::BytesRejection;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::post;
+use axum::routing::{get, post};
 use serde_json::json;
 use tokio::net::TcpListener;
 
@@ -20,10 +20,11 @@ const MAX_BODY: usize = 1024 * 1024;
 
 impl DataPlane {
     /// `POST /operations` is a call. `GET /operations` gives the documents of the operations that
-    /// the token opens.
+    /// the token opens, and `GET /assets` the assets that the caller may use.
     pub fn router(self: &Arc<Self>) -> Router {
         Router::new()
             .route("/operations", post(call).get(documents))
+            .route("/assets", get(assets))
             .layer(DefaultBodyLimit::max(MAX_BODY))
             .with_state(self.clone())
     }
@@ -71,6 +72,14 @@ async fn documents(
 ) -> Result<Response, Problem> {
     let (asset, operations) = data_plane.documents(bearer(&headers)).await?;
     Ok(Json(json!({ "asset": asset, "operations": operations })).into_response())
+}
+
+async fn assets(
+    State(data_plane): State<Arc<DataPlane>>,
+    headers: HeaderMap,
+) -> Result<Response, Problem> {
+    let assets = data_plane.assets(bearer(&headers)).await?;
+    Ok(Json(json!({ "assets": assets })).into_response())
 }
 
 fn bearer(headers: &HeaderMap) -> Option<&str> {
