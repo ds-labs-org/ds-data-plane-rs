@@ -81,7 +81,7 @@ impl AgreementSource for Source {
                 id: format!("urn:{token}"),
                 target: format!("target of {token}"),
                 operations: vec!["fake.write@1".parse().map_err(Refusal::CannotVerify)?],
-                events: vec![],
+                events: vec!["fake.message@1".parse().map_err(Refusal::CannotVerify)?],
                 settings: [("room".to_owned(), json!(format!("target of {token}")))]
                     .into_iter()
                     .collect(),
@@ -170,6 +170,37 @@ async fn a_caller_who_lost_the_access_does_not_get_the_old_answer() {
     server.open.store(true, Ordering::SeqCst);
     let (_, repeated) = server.call("a", json!(1)).await;
     assert_eq!(repeated["repeated"], true);
+}
+
+#[tokio::test]
+async fn the_assets_of_a_caller_come_with_their_operations_and_without_their_targets() {
+    let server = Server::start().await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let url = server.url.replace("/operations", "/assets");
+    let get = async |token: Option<&str>| {
+        let request = client.get(&url);
+        let request = match token {
+            Some(token) => request.bearer_auth(token),
+            None => request,
+        };
+        let response = request.send().await.unwrap();
+        let status = response.status().as_u16();
+        (status, response.json::<Value>().await.unwrap())
+    };
+    let (status, listed) = get(Some("a")).await;
+    assert_eq!(status, 200, "{listed}");
+    let assets = listed["assets"].as_array().unwrap();
+    assert_eq!(assets.len(), 1);
+    assert_eq!(assets[0]["asset"], "urn:a");
+    let operations = assets[0]["operations"].as_array().unwrap();
+    assert_eq!(operations.len(), 1, "{listed}");
+    assert_eq!(operations[0]["name"], "fake.write");
+    assert_eq!(operations[0]["contract"], json!(server.contract));
+    assert_eq!(assets[0]["events"], json!(["fake.message@1"]));
+    assert!(!listed.to_string().contains("target of"), "{listed}");
+
+    let (status, refused) = get(None).await;
+    assert_eq!((status, &refused["code"]), (401, &json!("token-refused")));
 }
 
 #[tokio::test]
@@ -321,6 +352,7 @@ fn the_description_of_the_endpoint() {
     let documents: Vec<_> = operations.documents().cloned().collect();
     assert_eq!(description["x-contreforts-operations"], json!(documents));
 
+    assert!(description["paths"]["/assets"]["get"].is_object());
     let post = &description["paths"]["/operations"]["post"];
     let body = &post["requestBody"]["content"]["application/json"]["schema"];
     let body = jsonschema::validator_for(body).unwrap();

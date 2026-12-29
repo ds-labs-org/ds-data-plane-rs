@@ -4,7 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use agreements_files::{
-    AgreementsFile, CheckAssets, FileError, PublicKey, Settings, SignedFiles, caller_token, sign,
+    AgreementsFile, CheckAssets, FileError, PublicKey, Settings, SignedFiles, caller_token,
+    listing_token, sign,
 };
 use chrono::{TimeDelta, Utc};
 use data_plane_runtime::{AgreementSource, Asset, Memory, Refusal};
@@ -153,6 +154,37 @@ async fn a_token_opens_one_asset_of_its_caller() {
     assert!(!opens(&files, &token("engine", "support", AGENT)).await);
     assert!(!opens(&files, &token("nobody", "support", ENGINE)).await);
     assert!(!opens(&files, "nothing").await);
+}
+
+/// It asks what it may use before it names one, and learns nothing of what others may.
+#[tokio::test]
+async fn a_caller_lists_its_own_assets_and_no_other() {
+    let case = Case::new();
+    let mut content = content(1);
+    let files = case.open_with(&content);
+    let list = |caller, byte| listing_token(caller, "matrix", TimeDelta::minutes(5), &key(byte));
+    let ids = async |files: &SignedFiles, token: String| {
+        let accesses = files.accesses_of(&token).await.ok()?;
+        Some(accesses.into_iter().map(|a| a.asset.id).collect::<Vec<_>>())
+    };
+    let engine = list("engine", ENGINE).unwrap();
+    let both = Some(vec!["sales".to_owned(), "support".to_owned()]);
+    assert_eq!(ids(&files, engine.clone()).await, both);
+    let one = Some(vec!["support".to_owned()]);
+    assert_eq!(ids(&files, list("agent", AGENT).unwrap()).await, one);
+    // The token of an asset lists this one only, and the one of a list calls nothing.
+    assert_eq!(ids(&files, token("engine", "support", ENGINE)).await, one);
+    assert!(!opens(&files, &engine).await);
+    // Another's name, nobody.
+    assert_eq!(ids(&files, list("engine", AGENT).unwrap()).await, None);
+    assert_eq!(ids(&files, list("nobody", ENGINE).unwrap()).await, None);
+
+    // Withdrawn, it isn't there any more. A caller without any has an empty list.
+    content["number"] = json!(2);
+    content["agreements"] = json!([]);
+    case.write(&signed(&content));
+    files.reload().unwrap();
+    assert_eq!(ids(&files, engine).await, Some(vec![]));
 }
 
 /// `sales` has no agreement here: it is checked too, and with the others.
