@@ -47,6 +47,13 @@ fn content(number: u64) -> Value {
     })
 }
 
+fn listen(content: &mut Value, caller: &str, asset: &str, push: &str) {
+    for asset in content["assets"].as_array_mut().unwrap() {
+        asset["events"] = json!(["matrix.message@1"]);
+    }
+    content["events"] = json!([{ "caller": caller, "asset": asset, "push": push }]);
+}
+
 /// Signed without any check, as a faulty pipeline would.
 fn signed_as(content: &Value, byte: u8, typ: &str) -> String {
     let mut header = Header::new(Algorithm::EdDSA);
@@ -82,11 +89,16 @@ impl Case {
     }
 
     fn open(&self) -> Result<SignedFiles, FileError> {
+        self.open_as(Some(key(8)))
+    }
+
+    fn open_as(&self, event_key: Option<EncodingKey>) -> Result<SignedFiles, FileError> {
         let keys = [PIPELINE, NEW_PIPELINE].map(|k| serde_json::from_value(public(k)).unwrap());
         let settings = Settings {
             file: self.file(),
             data_plane: "matrix".into(),
             keys: keys.into(),
+            event_key,
         };
         SignedFiles::open(settings, self.memory.clone())
     }
@@ -217,8 +229,8 @@ fn a_file_that_is_refused() {
         with(&|c| c["issued"] = days(1)),
         FileError::Future(_)
     ));
-    let changes: [&dyn Fn(&mut Value); 15] = [
-        &|c| c["events"] = json!([]),
+    let changes: [&dyn Fn(&mut Value); 21] = [
+        &|c| c["event"] = json!([]),
         &|c| c["assets"][0]["setings"] = json!({}),
         &|c| c["assets"][0]["settings"] = json!("fr"),
         &|c| c["assets"][0]["operations"] = json!(["matrix.notify"]),
@@ -233,6 +245,26 @@ fn a_file_that_is_refused() {
         &|c| c["agreements"][0]["asset"] = "none".into(),
         &|c| c["agreements"][1]["asset"] = "support".into(),
         &|c| c["agreements"][0]["policy"]["permission"][0]["duty"] = json!([]),
+        &|c| c["assets"][0]["events"] = json!(["matrix.message"]),
+        &|c| {
+            listen(c, "engine", "support", "https://engine.example/events");
+            let twice = c["events"][0].clone();
+            c["events"].as_array_mut().unwrap().push(twice);
+        },
+        &|c| listen(c, "agent", "sales", "https://agent.example/events"),
+        &|c| listen(c, "engine", "support", "ftp://engine.example/events"),
+        &|c| {
+            listen(
+                c,
+                "engine",
+                "support",
+                "https://me:secret@engine.example/events",
+            )
+        },
+        &|c| {
+            listen(c, "engine", "support", "https://engine.example/events");
+            c["assets"][0]["events"] = json!([]);
+        },
         // An action that needs a mandate.
         &|c| {
             c["agreements"][0]["policy"]["permission"][0]["constraint"] =
@@ -245,8 +277,17 @@ fn a_file_that_is_refused() {
             "change {index}"
         );
     }
+    // Right, but for a data plane that has no key to sign events with.
+    let mut listened = content(1);
+    listen(
+        &mut listened,
+        "engine",
+        "support",
+        "https://engine.example/events",
+    );
+    case.write(&signed(&listened));
+    assert!(matches!(case.open_as(None), Err(FileError::Content(_))));
     // None of them used the number.
-    case.write(&signed(&content(1)));
     case.open().unwrap();
 }
 

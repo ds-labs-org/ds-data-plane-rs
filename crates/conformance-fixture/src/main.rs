@@ -117,6 +117,7 @@ impl AgreementSource for Names {
                     .map(|m| format!("{}@{}", m.name, m.version).parse())
                     .collect::<Result<_, _>>()
                     .map_err(Refusal::CannotVerify)?,
+                events: vec![],
                 settings: Default::default(),
             },
             policy: Value::Null,
@@ -199,6 +200,7 @@ async fn serve(memory: &Path, signed: Option<(&str, &str)>) -> Result<(), Box<dy
                 file: file.into(),
                 data_plane: "conformance".into(),
                 keys: vec![serde_json::from_str(public)?],
+                event_key: None,
             };
             let files = SignedFiles::open(settings, memory.clone())?;
             DataPlane::new(operations, files, OdrlPolicy, memory)

@@ -9,12 +9,12 @@ checks each call, and remembers the writes, so that a call sent twice acts once.
 
 | Crate | Is |
 |---|---|
-| `data-plane-runtime` | the call, its checks, and the memory of calls |
+| `data-plane-runtime` | the call, its checks, the memory of calls, and the queues of events |
 | `agreements-files` | who may call what, from a signed file |
 | `data-plane-conformance` | a program that plays the caller and the tool against a data plane, in any language. [What it needs](crates/data-plane-conformance/README.md) |
 | `conformance-fixture` | the runtime with a false connector, to run this program on it. Not to deploy |
 
-**Not there yet:** events, then the agreements of the dataspace.
+**Not there yet:** the agreements of the dataspace.
 
 ## A call
 
@@ -55,6 +55,34 @@ encrypted. The caller, the operation, the key and the date are readable. `Memory
 calls go on. A copy can't be opened as it is, because the calls made since are missing from it:
 `Memory::accept_restored` takes them for unknown.
 
+## Events
+
+What happens in the tool, such as a message in a room, goes to each consumer that has an agreement for it. The
+data plane pushes it to the address of the consumer:
+
+```http
+POST /events HTTP/1.1
+Authorization: Bearer <a token signed by the data plane>
+
+{ "id": "5d1c…", "asset": "support", "kind": "matrix.message", "version": 1, "time": "2026-12-29T14:02:11Z", "data": { … } }
+```
+
+- **`204` means stored,** nothing more. After any other answer, or none, the event is sent again, after 1 second,
+  then 2, up to 5 minutes. It has the same `id` each time, so that the consumer ignores one that it has.
+- **In order, and one at a time.** An event that its consumer always refuses holds the next ones, for this consumer
+  on this asset only.
+- **Nothing is lost.** The connector gives its events to `Events::accept` with its position in the tool. Both are
+  saved at once, encrypted, in the file of the memory of calls. After a stop, it goes on from this position.
+- **A full queue stops the reading of this target:** after 10,000 events that nobody confirmed
+  (`Events::with_limit`), `accept` refuses, and the connector has to give the same events again later. Its other
+  consumers then wait too. An event is never dropped for its age.
+- **An access that is withdrawn takes its queue with it:** the events that wait are forgotten. When the agreements
+  have only expired, they are kept, and nothing is sent.
+- `Events::status` says for the health page how many wait, since when, and why the last push failed.
+
+The policy has to permit `read`, and is looked at again before each push. `Operations::register_event` puts a kind of
+event in the description, as a `webhook` of OpenAPI.
+
 ## Who may call what
 
 The runtime asks an `AgreementSource` what a token opens: one asset, its operations, and a policy.
@@ -94,6 +122,11 @@ sign-agreements pipeline.pem agreements.json > agreements.jws
   is allowed. The log warns 7 days before.
 - **`settings`** can be left out. The connector reads them, and the data plane passes them on unread. The
   file is signed but not encrypted, so a secret never goes there.
+- **Events:** an asset names the kinds that it gives, `"events": ["matrix.message@1"]`, and the file who receives
+  them: `"events": [{ "caller": "engine", "asset": "support", "push": "https://engine.example/events" }]`. The
+  caller also needs an agreement on the asset. The data plane signs with a key of its own (`Settings::event_key`),
+  and the consumer checks it with `check_event_token`. Use `https` outside a private network: the texts are in the
+  event.
 - **A change needs no restart** (`SignedFiles::watch`).
 - **The last number is in the memory of calls.** After a restore, `Memory::agreements_at_least` tells it
   the number of the last file signed. Otherwise an older one would pass.

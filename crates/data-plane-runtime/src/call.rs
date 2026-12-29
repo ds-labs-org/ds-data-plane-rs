@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::memory::{Begin, Call, Running};
+use crate::memory::{Begin, Call, Running, blocking};
 use crate::operations::{Prepared, Served};
 use crate::problem::Problem;
 use crate::{
@@ -318,15 +318,6 @@ fn answer(result: Result<Value, OperationError>, declared: Vec<String>) -> Resul
         Err(OperationError::Unavailable(detail)) => Err(Problem::unavailable(detail)),
         Err(OperationError::Unknown(detail)) => Err(Problem::unknown(detail)),
     }
-}
-
-/// redb blocks its thread.
-async fn blocking<T: Send + 'static>(
-    work: impl FnOnce() -> Result<T, MemoryError> + Send + 'static,
-) -> Result<T, MemoryError> {
-    tokio::task::spawn_blocking(work)
-        .await
-        .unwrap_or_else(|e| Err(MemoryError::Stopped(e.to_string())))
 }
 
 /// The same at every try of one call, and of this call alone. The tool can't tell the callers and

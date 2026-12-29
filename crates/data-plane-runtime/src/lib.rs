@@ -7,12 +7,15 @@
 //!   [`Operations`];
 //! - who may call what comes from an [`AgreementSource`], and [`OdrlPolicy`] decides on its policy.
 //!
+//! [`Events`] goes the other way: it keeps what happens in the tool until each consumer has it.
+//!
 //! The protocol is *The call*, and the design is *The proxy runtime*, both in
 //! `docs/architecture/connectors` of `contreforts-architecture`.
 
 mod agreements;
 mod call;
 mod description;
+mod events;
 mod http;
 mod memory;
 mod operations;
@@ -23,6 +26,10 @@ pub use agreements::{
     Access, AgreementSource, Asset, OperationRef, Policy, PolicyRequest, Refusal,
 };
 pub use call::DataPlane;
+pub use events::{
+    EVENT_ACTION, EVENT_LIMIT, Events, NewEvent, NotAccepted, QueueStatus, Subscription,
+    Subscriptions,
+};
 pub use memory::{Memory, MemoryError, RETENTION};
-pub use operations::{NotRegistered, Operations, RegistrationError};
+pub use operations::{EventMeta, NotRegistered, Operations, RegistrationError};
 pub use policy::OdrlPolicy;

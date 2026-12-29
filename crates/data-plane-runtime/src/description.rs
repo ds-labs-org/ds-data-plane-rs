@@ -3,11 +3,11 @@
 //! Its schemas are of the same draft as those of the operations, so they are in it unchanged.
 
 use contreforts_core::operations::OperationDocument;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
-use crate::Operations;
 use crate::call::MAX_KEY;
 use crate::problem::CODES;
+use crate::{EventMeta, Operations};
 
 /// The published documents of the operations, whole: the effect, `repeat` and the errors have no
 /// place in OpenAPI.
@@ -25,7 +25,7 @@ impl Operations {
     /// access.
     pub fn describe(&self, title: &str, version: &str) -> Value {
         let documents: Vec<&OperationDocument> = self.documents().collect();
-        json!({
+        let mut description = json!({
             "openapi": "3.1.0",
             "info": {
                 "title": title,
@@ -72,8 +72,45 @@ impl Operations {
             } },
             "components": { "securitySchemes": { "accessToken": { "type": "http", "scheme": "bearer" } } },
             OPERATIONS: documents,
-        })
+        });
+        let events = self
+            .events()
+            .map(|(meta, data)| (format!("{}@{}", meta.name, meta.version), event(meta, data)));
+        let events: Map<String, Value> = events.collect();
+        if !events.is_empty() {
+            description["webhooks"] = events.into();
+        }
+        description
     }
+}
+
+/// What the consumer of this kind of event receives, at the address that it gave.
+fn event(meta: &EventMeta, data: &Value) -> Value {
+    json!({ "post": {
+        "summary": meta.label,
+        "description": meta.description,
+        "requestBody": {
+            "required": true,
+            "content": { "application/json": { "schema": {
+                "type": "object",
+                "required": ["id", "asset", "kind", "version", "time", "data"],
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "description": "The same at every try. The consumer ignores one that it has."
+                    },
+                    "asset": { "type": "string" },
+                    "kind": { "const": meta.name },
+                    "version": { "const": meta.version },
+                    "time": { "type": "string", "format": "date-time" },
+                    "data": named(meta.name, meta.version, "data", data)
+                }
+            } } }
+        },
+        "responses": {
+            "204": { "description": "Stored. After any other answer, the event is sent again." }
+        }
+    } })
 }
 
 /// The body of a call of this operation.
@@ -104,12 +141,13 @@ fn call(document: &OperationDocument) -> Value {
 /// `schema` with a name of its own: its `#/$defs/…` are then found in it, and not at the root of
 /// the document.
 fn schema(document: &OperationDocument, what: &str, schema: &Value) -> Value {
+    named(&document.name, document.version, what, schema)
+}
+
+fn named(name: &str, version: u32, what: &str, schema: &Value) -> Value {
     let mut schema = schema.clone();
     if let Some(schema) = schema.as_object_mut() {
-        let id = format!(
-            "urn:operation:{}:{}:{what}",
-            document.name, document.version
-        );
+        let id = format!("urn:operation:{name}:{version}:{what}");
         schema.insert("$id".into(), id.into());
     }
     schema

@@ -4,6 +4,9 @@
 //! write transaction runs at a time: "look, then mark" can't be done by two calls at once.
 //!
 //! What a call holds is encrypted. In the clear: the caller, the operation, the key and the date.
+//! The queues of events are in the same file: see [`queue`].
+
+pub(crate) mod queue;
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -16,6 +19,8 @@ use chrono::{DateTime, TimeDelta, Utc};
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use queue::{EVENT_IDS, EVENTS, POSITIONS};
 
 /// How long a call is remembered, unless [`Memory::with_retention`] says otherwise.
 pub const RETENTION: Duration = Duration::from_secs(30 * 24 * 3600);
@@ -155,6 +160,9 @@ impl Memory {
         {
             write.open_table(CALLS)?;
             write.open_table(BY_DATE)?;
+            write.open_table(EVENTS)?;
+            write.open_table(EVENT_IDS)?;
+            write.open_table(POSITIONS)?;
             let mut numbers = write.open_table(NUMBERS)?;
             let format = number(&numbers, N_FORMAT)?;
             match format {
@@ -206,7 +214,7 @@ impl Memory {
         let copy = Database::create(to)?;
         let write = copy.begin_write()?;
         {
-            for table in [CALLS, BY_DATE] {
+            for table in [CALLS, BY_DATE, EVENTS, EVENT_IDS, POSITIONS] {
                 let mut copied = write.open_table(table)?;
                 for entry in read.open_table(table)?.iter()? {
                     let (key, value) = entry?;
@@ -452,6 +460,15 @@ impl Drop for Running {
     fn drop(&mut self) {
         self.memory.running().remove(&self.address);
     }
+}
+
+/// redb blocks its thread.
+pub(crate) async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, MemoryError> + Send + 'static,
+) -> Result<T, MemoryError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .unwrap_or_else(|e| Err(MemoryError::Stopped(e.to_string())))
 }
 
 /// Each part with its length, so that no two calls share an address.

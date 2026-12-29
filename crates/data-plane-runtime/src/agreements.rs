@@ -35,6 +35,8 @@ pub struct Asset {
     /// What the asset is in the tool, such as a room. Never told to the caller.
     pub target: String,
     pub operations: Vec<OperationRef>,
+    /// The kinds of events that it gives, each written like an operation: `matrix.message@1`.
+    pub events: Vec<OperationRef>,
     /// For the connector, which reads them. No secret here: an error may show one of them to the caller.
     pub settings: Map<String, Value>,
 }

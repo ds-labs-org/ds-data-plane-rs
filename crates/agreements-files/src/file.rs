@@ -1,11 +1,12 @@
 use std::collections::{BTreeMap, HashMap};
 
 use chrono::{DateTime, TimeDelta, Utc};
-use data_plane_runtime::{Asset, OdrlPolicy, OperationRef};
+use data_plane_runtime::{Access, Asset, OdrlPolicy, OperationRef, Subscription};
 use jsonwebtoken::jwk::Jwk;
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use url::Url;
 
 /// In the header of the signature, so that nothing else signed with this key passes for a file.
 const TYPE: &str = "contreforts-agreements";
@@ -47,6 +48,9 @@ pub struct AgreementsFile {
     pub callers: Vec<CallerEntry>,
     pub assets: Vec<AssetEntry>,
     pub agreements: Vec<Agreement>,
+    /// Who receives the events of an asset, and where.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<EventsEntry>,
 }
 
 /// Two entries with one name are one caller with two keys, while it changes its key.
@@ -73,6 +77,9 @@ pub struct AssetEntry {
     pub target: String,
     /// Each as `matrix.notify@1`.
     pub operations: Vec<String>,
+    /// The kinds of events that it gives, each as `matrix.message@1`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<String>,
     /// For the connector. Only signed, not encrypted: no secret here.
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub settings: Map<String, Value>,
@@ -86,6 +93,18 @@ pub struct Agreement {
     /// The id of an asset.
     pub asset: String,
     pub policy: Value,
+}
+
+/// The caller also needs an agreement on the asset, whose policy permits `read`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EventsEntry {
+    /// The name of a caller.
+    pub caller: String,
+    /// The id of an asset.
+    pub asset: String,
+    /// The address of the caller, which gets every event of this asset.
+    pub push: String,
 }
 
 impl PublicKey {
@@ -118,6 +137,7 @@ pub(crate) struct Agreements {
     pub callers: HashMap<String, Vec<DecodingKey>>,
     /// By caller, then asset.
     pub accesses: HashMap<(String, String), (Asset, Value)>,
+    pub subscriptions: Vec<Subscription>,
 }
 
 /// The content of a signed file, if one of `keys` signed it.
@@ -182,14 +202,17 @@ impl AgreementsFile {
         }
         let mut assets: BTreeMap<String, Asset> = BTreeMap::new();
         for entry in self.assets {
-            let operations = entry.operations.iter().map(|o| o.parse());
-            let operations: Vec<OperationRef> = operations
-                .collect::<Result<_, _>>()
-                .map_err(|e: String| format!("{}: {e}", entry.id))?;
+            let read = |all: &[String]| -> Result<Vec<OperationRef>, String> {
+                let all = all.iter().map(|o| o.parse());
+                all.collect::<Result<_, _>>()
+                    .map_err(|e: String| format!("{}: {e}", entry.id))
+            };
+            let (operations, events) = (read(&entry.operations)?, read(&entry.events)?);
             let asset = Asset {
                 id: entry.id.clone(),
                 target: entry.target,
                 operations,
+                events,
                 settings: entry.settings,
             };
             if assets.insert(entry.id.clone(), asset).is_some() {
@@ -214,12 +237,53 @@ impl AgreementsFile {
                 return Err(format!("{what}: there are two"));
             }
         }
+        let mut subscriptions: Vec<Subscription> = vec![];
+        for EventsEntry {
+            caller,
+            asset,
+            push,
+        } in self.events
+        {
+            let what = format!("events of {asset} for {caller}");
+            let key = (caller, asset);
+            let access = accesses.get(&key);
+            let (asset, policy) = access.ok_or(format!("{what}: no such agreement"))?;
+            if asset.events.is_empty() {
+                return Err(format!("{what}: the asset gives none"));
+            }
+            check_address(&push).map_err(|e| format!("{what}: {e}"))?;
+            let access = Access {
+                caller: key.0,
+                asset: asset.clone(),
+                policy: policy.clone(),
+            };
+            let same = |s: &Subscription| {
+                (&s.access.caller, &s.access.asset.id) == (&access.caller, &access.asset.id)
+            };
+            if subscriptions.iter().any(same) {
+                return Err(format!("{what}: there are two"));
+            }
+            subscriptions.push(Subscription { access, push });
+        }
         Ok(Agreements {
             number: self.number,
             expires: self.expires,
             callers,
             accesses,
+            subscriptions,
         })
+    }
+}
+
+fn check_address(push: &str) -> Result<(), String> {
+    let url = Url::parse(push).map_err(|e| format!("{push:?}: {e}"))?;
+    if !matches!(url.scheme(), "http" | "https") || !url.has_host() {
+        return Err(format!("{push:?} isn't an http address"));
+    }
+    // The file isn't encrypted.
+    match url.username().is_empty() && url.password().is_none() {
+        true => Ok(()),
+        false => Err("the address has a password in it".into()),
     }
 }
 

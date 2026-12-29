@@ -8,7 +8,7 @@ use contreforts_core::operations::{
     CallContext, ErrorSpec, Operation, OperationError, OperationMeta,
 };
 use data_plane_runtime::{
-    Access, AgreementSource, Asset, DataPlane, Memory, OperationRef, Operations, Policy,
+    Access, AgreementSource, Asset, DataPlane, EventMeta, Memory, OperationRef, Operations, Policy,
     PolicyRequest, Refusal, RegistrationError,
 };
 use schemars::JsonSchema;
@@ -81,6 +81,7 @@ impl AgreementSource for Source {
                 id: format!("urn:{token}"),
                 target: format!("target of {token}"),
                 operations: vec!["fake.write@1".parse().map_err(Refusal::CannotVerify)?],
+                events: vec![],
                 settings: [("room".to_owned(), json!(format!("target of {token}")))]
                     .into_iter()
                     .collect(),
@@ -354,6 +355,33 @@ fn the_description_of_the_endpoint() {
     );
     let unknown = ["fake.nested@2".parse().unwrap()];
     assert!(operations.only(&unknown).is_err());
+
+    assert!(description.get("webhooks").is_none());
+    #[derive(Serialize, JsonSchema)]
+    struct Message {
+        text: String,
+    }
+    let meta = EventMeta {
+        name: "fake.message",
+        version: 1,
+        label: "",
+        description: "",
+    };
+    operations.register_event::<Message>(meta).unwrap();
+    assert!(operations.register_event::<Message>(meta).is_err());
+    let of_an_asset = ["fake.message@1".parse().unwrap()];
+    let events = operations.only(&of_an_asset).unwrap().describe("Fake", "1");
+    assert_eq!(events["x-contreforts-operations"], json!([]));
+    let body = &events["webhooks"]["fake.message@1"]["post"]["requestBody"];
+    let body = jsonschema::validator_for(&body["content"]["application/json"]["schema"]).unwrap();
+    let event = |data: Value| {
+        json!({
+            "id": "1", "asset": "a", "kind": "fake.message", "version": 1,
+            "time": "2026-12-29T10:00:00Z", "data": data,
+        })
+    };
+    assert!(body.is_valid(&event(json!({ "text": "a" }))));
+    assert!(!body.is_valid(&event(json!({}))));
 
     let empty = Operations::new().describe("Empty", "1");
     let post = &empty["paths"]["/operations"]["post"];

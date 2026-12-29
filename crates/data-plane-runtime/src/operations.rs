@@ -5,6 +5,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use contreforts_core::operations::{CallContext, Operation, OperationDocument, OperationError};
+use schemars::JsonSchema;
+use schemars::generate::SchemaSettings;
 use serde_json::Value;
 
 use crate::OperationRef;
@@ -50,6 +52,19 @@ pub(crate) struct Served {
 #[derive(Default)]
 pub struct Operations {
     served: BTreeMap<(String, u32), Arc<Served>>,
+    /// With the JSON schema of their `data`.
+    events: BTreeMap<(String, u32), (EventMeta, Value)>,
+}
+
+/// What a kind of event says of itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EventMeta {
+    /// `<connector>.<event>`, such as `matrix.message`.
+    pub name: &'static str,
+    /// Raised by an incompatible change of its data.
+    pub version: u32,
+    pub label: &'static str,
+    pub description: &'static str,
 }
 
 impl Operations {
@@ -74,7 +89,7 @@ impl Operations {
         let validator = jsonschema::validator_for(&document.input_schema)
             .map_err(|e| schema_error(&id, e.to_string()))?;
         let key = (document.name.clone(), document.version);
-        if self.served.contains_key(&key) {
+        if self.served.contains_key(&key) || self.events.contains_key(&key) {
             return Err(RegistrationError::Duplicate(id));
         }
         let served = Served {
@@ -86,21 +101,48 @@ impl Operations {
         Ok(())
     }
 
-    /// These operations alone, such as those of one asset. Fails on one that isn't registered.
+    /// Declares a kind of event, whose data is a `T`: for the description only.
+    pub fn register_event<T: JsonSchema>(
+        &mut self,
+        meta: EventMeta,
+    ) -> Result<(), RegistrationError> {
+        let id = format!("{}@{}", meta.name, meta.version);
+        if !valid_name(meta.name) {
+            return Err(RegistrationError::Name(id));
+        }
+        let key = (meta.name.to_owned(), meta.version);
+        if self.served.contains_key(&key) || self.events.contains_key(&key) {
+            return Err(RegistrationError::Duplicate(id));
+        }
+        let schema = SchemaSettings::draft2020_12().for_serialize();
+        let schema = schema.into_generator().into_root_schema_for::<T>();
+        self.events.insert(key, (meta, schema.into()));
+        Ok(())
+    }
+
+    /// These operations and events alone, such as those of one asset. Fails on one that isn't
+    /// registered.
     pub fn only(&self, operations: &[OperationRef]) -> Result<Self, NotRegistered> {
-        let served = operations.iter().map(|operation| {
+        let mut only = Self::new();
+        for operation in operations {
             let key = (operation.name.clone(), operation.version);
-            let served = self.served.get(&key);
-            let served = served.ok_or_else(|| NotRegistered(operation.clone()))?;
-            Ok((key, served.clone()))
-        });
-        Ok(Self {
-            served: served.collect::<Result<_, _>>()?,
-        })
+            if let Some(served) = self.served.get(&key) {
+                only.served.insert(key, served.clone());
+            } else if let Some(event) = self.events.get(&key) {
+                only.events.insert(key, event.clone());
+            } else {
+                return Err(NotRegistered(operation.clone()));
+            }
+        }
+        Ok(only)
     }
 
     pub(crate) fn get(&self, name: &str, version: u32) -> Option<&Arc<Served>> {
         self.served.get(&(name.to_owned(), version))
+    }
+
+    pub(crate) fn events(&self) -> impl Iterator<Item = &(EventMeta, Value)> {
+        self.events.values()
     }
 
     pub fn documents(&self) -> impl Iterator<Item = &OperationDocument> {
