@@ -270,7 +270,7 @@ mod tests {
                 "@type": "Set",
                 "uid": "urn:policy:1",
                 "odrl:permission": { "action": ["create", format!("{ACTIONS_OF}update")] },
-                "prohibition": [{ "action": [{ "@id": "merge" }] }],
+                "prohibition": [{ "action": [{ "@id": format!("{ACTIONS_OF}merge") }] }],
             })
         };
         assert!(now(policy(), "create"));
@@ -292,6 +292,8 @@ mod tests {
             json!({ "permission": [{ "action": "delete" }] }),
             // It isn't one of ODRL's.
             json!({ "permission": [{ "action": "odrl:create" }] }),
+            // In an `@id`, a bare name is a relative address, not a word.
+            json!({ "permission": [{ "action": { "@id": "create" } }] }),
             // They could be taken for "any".
             json!({ "permission": [{ "action": "use", "constraint": [] }] }),
             json!({ "permission": [{ "action": "use" }], "prohibition": null }),
