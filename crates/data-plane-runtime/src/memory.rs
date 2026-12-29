@@ -4,8 +4,10 @@
 //! write transaction runs at a time: "look, then mark" can't be done by two calls at once.
 //!
 //! What a call holds is encrypted. In the clear: the caller, the operation, the key and the date.
-//! The queues of events are in the same file: see [`queue`].
+//! The queues of events and the notes of the connector are in the same file: see [`queue`] and
+//! [`notes`].
 
+pub(crate) mod notes;
 pub(crate) mod queue;
 
 use std::collections::HashSet;
@@ -20,6 +22,7 @@ use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use notes::NOTES;
 use queue::{EVENT_IDS, EVENTS, POSITIONS};
 
 /// How long a call is remembered, unless [`Memory::with_retention`] says otherwise.
@@ -163,6 +166,7 @@ impl Memory {
             write.open_table(EVENTS)?;
             write.open_table(EVENT_IDS)?;
             write.open_table(POSITIONS)?;
+            write.open_table(NOTES)?;
             let mut numbers = write.open_table(NUMBERS)?;
             let format = number(&numbers, N_FORMAT)?;
             match format {
@@ -214,7 +218,7 @@ impl Memory {
         let copy = Database::create(to)?;
         let write = copy.begin_write()?;
         {
-            for table in [CALLS, BY_DATE, EVENTS, EVENT_IDS, POSITIONS] {
+            for table in [CALLS, BY_DATE, EVENTS, EVENT_IDS, POSITIONS, NOTES] {
                 let mut copied = write.open_table(table)?;
                 for entry in read.open_table(table)?.iter()? {
                     let (key, value) = entry?;

@@ -13,7 +13,7 @@ use axum::routing::post;
 use axum::{Json, Router};
 use chrono::{TimeDelta, Utc};
 use data_plane_runtime::{
-    Events, Memory, NewEvent, NotAccepted, OdrlPolicy, Subscription, Subscriptions,
+    Events, Memory, NewEvent, NotAccepted, OdrlPolicy, Recipient, Subscription, Subscriptions,
 };
 use jsonwebtoken::EncodingKey;
 use serde_json::{Value, json};
@@ -152,6 +152,7 @@ fn message(id: &str) -> NewEvent {
         source_id: id.into(),
         time: Utc::now(),
         data: json!({ "text": id }),
+        only_for: None,
     }
 }
 
@@ -234,6 +235,46 @@ async fn a_consumer_that_is_down_loses_nothing_and_stops_no_other() {
     events.accept(ROOM, &[message("d")], "d").await.unwrap();
     assert_eq!(texts(&engine.wait(4).await)[3], "d");
     assert_eq!(agent.wait(4).await.len(), 4);
+}
+
+/// Such as the answer to its question.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_event_can_be_for_one_consumer_only() {
+    let case = Case::new();
+    let (engine, of_engine) = Consumer::start("engine", &[]).await;
+    let (agent, of_agent) = Consumer::start("agent", &[]).await;
+    let consumers = [
+        ("engine", &*of_engine, 1, "read"),
+        ("agent", &*of_agent, 2, "read"),
+    ];
+    case.sign(1, TimeDelta::days(30), &consumers);
+    let (events, _, _) = case.open();
+    let of = |caller: &str, asset: &str| Recipient {
+        caller: caller.into(),
+        asset: asset.into(),
+    };
+    let mut answer = message("answer");
+    answer.only_for = Some(of("agent", "support"));
+    let mut elsewhere = message("elsewhere");
+    elsewhere.only_for = Some(of("agent", "sales"));
+    let new = [answer, elsewhere, message("all")];
+    events.accept(ROOM, &new, "p").await.unwrap();
+    assert_eq!(texts(&agent.wait(2).await), ["answer", "all"]);
+    assert_eq!(texts(&engine.wait(1).await), ["all"]);
+
+    let kind = |kind: &str| kind.parse().unwrap();
+    let agent = of("agent", "support");
+    let access = events.consumer(&agent, &kind("matrix.message@1")).unwrap();
+    assert_eq!(
+        (access.caller, access.asset.id),
+        (agent.caller.clone(), agent.asset.clone())
+    );
+    assert!(events.consumer(&agent, &kind("matrix.other@1")).is_none());
+    assert!(
+        events
+            .consumer(&of("agent", "sales"), &kind("matrix.message@1"))
+            .is_none()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

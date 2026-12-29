@@ -12,7 +12,7 @@ repository = "https://github.com/ds-labs-org/ds-data-plane-rs"
 [workspace.dependencies]
 # By its git address, never a copy: the connectors have to use the same one, or Cargo sees two
 # different traits. A workspace with its own copy replaces this address with it (`[patch]`).
-contreforts-core = { git = "https://github.com/contreforts-ai/contreforts-core", rev = "99061739badaac7a43624267e104ac277aca3489", features = ["operations"] }
+contreforts-core = { git = "https://github.com/contreforts-ai/contreforts-core", rev = "14dd5bb855da593eab5fa06fde782caccbbc7e6d", features = ["operations"] }
 
 agreements-files = { path = "crates/agreements-files" }
 data-plane-runtime = { path = "crates/data-plane-runtime" }
