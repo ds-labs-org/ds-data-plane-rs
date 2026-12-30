@@ -91,6 +91,28 @@ impl Operations {
                         "default": problem()
                     }
                 }
+            }, "/catalog": {
+                "get": {
+                    "operationId": "catalog",
+                    "summary": "The assets that the caller may see",
+                    "description": "Also those that it has no agreement on. It says nothing of the conditions to have one.",
+                    "responses": {
+                        "200": answer("A DCAT catalog, in JSON-LD", json!({
+                            "type": "object",
+                            "required": ["@context", "@type", "dataset"],
+                            "properties": { "dataset": { "type": "array", "items": {
+                                "type": "object",
+                                "required": ["@id", "@type", "identifier"],
+                                "properties": {
+                                    "@id": { "type": "string", "format": "iri" },
+                                    "identifier": { "type": "string", "description": "What an access token names." },
+                                    "title": { "type": "string" }
+                                }
+                            } } }
+                        })),
+                        "default": problem()
+                    }
+                }
             } },
             "components": { "securitySchemes": { "accessToken": { "type": "http", "scheme": "bearer" } } },
             OPERATIONS: documents,

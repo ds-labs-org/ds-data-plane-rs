@@ -9,7 +9,7 @@ use schemars::JsonSchema;
 use schemars::generate::SchemaSettings;
 use serde_json::Value;
 
-use crate::OperationRef;
+use crate::{Asset, OperationRef};
 
 /// Marks a field of an input as a secret in its schema.
 const SECRET: &str = "x-contreforts-secret";
@@ -135,6 +135,21 @@ impl Operations {
             }
         }
         Ok(only)
+    }
+
+    /// Those of `asset` that are served now.
+    pub(crate) fn served_of(&self, asset: &Asset) -> Self {
+        let all = asset.operations.iter().chain(&asset.events);
+        let mut of_asset = Self::new();
+        for one in all {
+            let key = (one.name.clone(), one.version);
+            if let Some(served) = self.served.get(&key) {
+                of_asset.served.insert(key, served.clone());
+            } else if let Some(event) = self.events.get(&key) {
+                of_asset.events.insert(key, event.clone());
+            }
+        }
+        of_asset
     }
 
     pub(crate) fn get(&self, name: &str, version: u32) -> Option<&Arc<Served>> {

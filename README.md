@@ -39,6 +39,13 @@ events: `{ "assets": [{ "asset": "support", "operations": […], "events": ["mat
 files, its token names no asset (`listing_token`): it lists those of the agreements of this caller, and calls nothing.
 The target of an asset is never told. An asset is listed whatever its policy says: that is decided at each call.
 
+`GET /catalog`, with the same token, gives the assets that the caller may **see**, with or without an agreement: a DCAT
+catalog in JSON-LD, a part of the one of the participant. Each asset has its id, the `identifier` that an access
+token names, a title, and the description of its own operations and events. The connector decides who sees what
+(`Visibility`), and without that nobody sees anything. The catalog gives no offer (`hasPolicy` is empty) and
+no address, so it isn't a complete catalog of the Dataspace Protocol. It depends on who asks: whoever copies it for others
+has to apply the same rules.
+
 **Before anyone has an access,** the program of a data plane prints the description of this endpoint
 (`Operations::describe`): an OpenAPI 3.1 document, with the input of each operation, the answers, and the
 documents of the operations in `x-contreforts-operations`. The deployment pipeline puts
