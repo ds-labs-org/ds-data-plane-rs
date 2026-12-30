@@ -8,8 +8,8 @@ use contreforts_core::operations::{
     CallContext, ErrorSpec, Operation, OperationError, OperationMeta,
 };
 use data_plane_runtime::{
-    Access, AgreementSource, Asset, DataPlane, EventMeta, Memory, OperationRef, Operations, Policy,
-    PolicyRequest, Refusal, RegistrationError,
+    Access, AgreementSource, Asset, Catalog, DataPlane, EventMeta, Listing, Memory, OperationRef,
+    Operations, Policy, PolicyRequest, Refusal, RegistrationError, Shown, Visibility,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -89,6 +89,35 @@ impl AgreementSource for Source {
             policy: Value::Null,
         })
     }
+
+    /// `engine` asks. It has an agreement on `urn:a` only.
+    async fn listing(&self, token: &str) -> Result<Listing, Refusal> {
+        let mut assets = vec![];
+        for asset in ["a", "b", "hidden", "a room"] {
+            let mut asset = self.access(asset).await?.asset;
+            if asset.id == "urn:a room" {
+                asset.id = "a room".into();
+                asset.operations.push("fake.gone@1".parse().unwrap());
+            }
+            assets.push(asset);
+        }
+        Ok(Listing {
+            caller: token.into(),
+            assets,
+        })
+    }
+}
+
+/// `engine` sees all but one, and nobody else sees anything.
+struct Shows;
+
+impl Visibility for Shows {
+    fn shown(&self, caller: &str, asset: &Asset) -> Option<Shown> {
+        let seen = caller == "engine" && asset.id != "urn:hidden";
+        seen.then(|| Shown {
+            title: (asset.id == "urn:a").then(|| "Support".into()),
+        })
+    }
 }
 
 #[async_trait::async_trait]
@@ -111,6 +140,10 @@ struct Server {
 
 impl Server {
     async fn start() -> Self {
+        Self::start_with(None).await
+    }
+
+    async fn start_with(catalog: Option<Catalog>) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let (runs, open) = (Arc::default(), Arc::new(AtomicBool::new(true)));
         let mut operations = Operations::new();
@@ -122,10 +155,22 @@ impl Server {
         // Served, but not of the asset.
         let other = OperationMeta { version: 2, ..META };
         operations.register(fake(other)).unwrap();
+        let event = EventMeta {
+            name: "fake.message",
+            version: 1,
+            label: "",
+            description: "",
+        };
+        operations.register_event::<Input>(event).unwrap();
         let contract = operations.documents().next().unwrap().contract.clone();
         let source = || Source { open: open.clone() };
         let memory = Memory::open(dir.path().join("memory"), &[1; 32]).unwrap();
-        let data_plane = DataPlane::new(operations, source(), source(), Arc::new(memory));
+        let data_plane = match catalog {
+            None => DataPlane::new(operations, source(), source(), Arc::new(memory)),
+            Some(catalog) => {
+                DataPlane::with_catalog(operations, source(), source(), Arc::new(memory), catalog)
+            }
+        };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/operations", listener.local_addr().unwrap());
         tokio::spawn(data_plane.serve(listener, std::future::pending()));
@@ -149,6 +194,16 @@ impl Server {
     async fn send(&self, asset: &str, body: Value) -> (u16, Value) {
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
         let request = client.post(&self.url).bearer_auth(asset).json(&body);
+        let response = request.send().await.unwrap();
+        (response.status().as_u16(), response.json().await.unwrap())
+    }
+
+    async fn catalog(&self, token: Option<&str>) -> (u16, Value) {
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let mut request = client.get(self.url.replace("/operations", "/catalog"));
+        if let Some(token) = token {
+            request = request.bearer_auth(token);
+        }
         let response = request.send().await.unwrap();
         (response.status().as_u16(), response.json().await.unwrap())
     }
@@ -201,6 +256,97 @@ async fn the_assets_of_a_caller_come_with_their_operations_and_without_their_tar
 
     let (status, refused) = get(None).await;
     assert_eq!((status, &refused["code"]), (401, &json!("token-refused")));
+}
+
+fn catalog() -> Catalog {
+    Catalog {
+        data_plane: "fake plane".into(),
+        title: "Fake".into(),
+        version: "1.2.3".into(),
+        visibility: Box::new(Shows),
+    }
+}
+
+const DCAT: &str = "http://www.w3.org/ns/dcat#";
+const DCTERMS: &str = "http://purl.org/dc/terms/";
+
+#[tokio::test]
+async fn the_catalog_has_what_the_caller_may_see_with_or_without_an_agreement() {
+    let server = Server::start_with(Some(catalog())).await;
+    let (status, seen) = server.catalog(Some("engine")).await;
+    assert_eq!(status, 200, "{seen}");
+    assert_eq!(seen["@id"], "urn:contreforts:catalog:fake%20plane");
+    let datasets = seen["dataset"].as_array().unwrap();
+    let ids: Vec<&Value> = datasets.iter().map(|d| &d["@id"]).collect();
+    // An id that isn't an IRI is made one. The token of a call names the asset as `identifier` has it.
+    let made = "urn:contreforts:asset:fake%20plane:a%20room";
+    assert_eq!(ids, ["urn:a", "urn:b", made]);
+    let identifiers: Vec<&Value> = datasets.iter().map(|d| &d["identifier"]).collect();
+    assert_eq!(identifiers, ["urn:a", "urn:b", "a room"]);
+    assert_eq!(datasets[0]["title"], "Support");
+    assert!(datasets[1].get("title").is_none());
+    // No offer is known here.
+    assert_eq!(datasets[0]["hasPolicy"], json!([]));
+
+    let service = &datasets[2][format!("{DCTERMS}relation")];
+    assert_eq!(
+        service[format!("{DCAT}servesDataset")],
+        json!({ "@id": made })
+    );
+    let description = &service[format!("{DCAT}endpointDescription")];
+    let document = description["https://w3id.org/gaia-x/2511#formalDescription"].as_str();
+    let document: Value = serde_json::from_str(document.unwrap()).unwrap();
+    assert_eq!(document["info"]["title"], "Fake");
+    // Its own operations, as long as they are served.
+    let operations = document["x-contreforts-operations"].as_array().unwrap();
+    assert_eq!(operations.len(), 1, "{document}");
+    assert_eq!(operations[0]["contract"], json!(server.contract));
+    assert!(document["webhooks"]["fake.message@1"].is_object());
+
+    let text = seen.to_string();
+    for private in ["target of", "hidden", "fake.gone"] {
+        assert!(!text.contains(private), "{private}: {text}");
+    }
+}
+
+#[tokio::test]
+async fn who_sees_nothing_gets_an_empty_catalog() {
+    let server = Server::start_with(Some(catalog())).await;
+    let (status, seen) = server.catalog(Some("other")).await;
+    assert_eq!((status, &seen["dataset"]), (200, &json!([])));
+    let (status, refused) = server.catalog(None).await;
+    assert_eq!((status, &refused["code"]), (401, &json!("token-refused")));
+    // A data plane that says nothing of who sees what shows nothing.
+    let server = Server::start().await;
+    let (status, seen) = server.catalog(Some("engine")).await;
+    assert_eq!((status, &seen["dataset"]), (200, &json!([])));
+}
+
+/// It loads no context: whoever reads it as JSON-LD needs no network.
+#[tokio::test]
+async fn the_catalog_is_rdf() {
+    let server = Server::start_with(Some(catalog())).await;
+    let (_, seen) = server.catalog(Some("engine")).await;
+    let text = seen.to_string();
+    let triples: Vec<String> = oxjsonld::JsonLdParser::new()
+        .for_slice(text.as_bytes())
+        .map(|quad| quad.unwrap().to_string())
+        .collect();
+    let has = |triple: String| {
+        assert!(
+            triples.iter().any(|t| t.starts_with(&triple)),
+            "{triple}: {triples:#?}"
+        );
+    };
+    let catalog = "<urn:contreforts:catalog:fake%20plane>";
+    let kind = "<http://www.w3.org/1999/02/22-rdf-syntax-ns#type>";
+    has(format!("{catalog} {kind} <{DCAT}Catalog>"));
+    has(format!("{catalog} <{DCAT}dataset> <urn:a>"));
+    has(format!("<urn:a> {kind} <{DCAT}Dataset>"));
+    has(format!("<urn:a> <{DCTERMS}title> \"Support\""));
+    has(format!("<urn:a> <{DCTERMS}identifier> \"urn:a\""));
+    has(format!("<urn:a> <{DCTERMS}relation> _:"));
+    assert!(triples.iter().any(|t| t.contains("#DataService>")));
 }
 
 #[tokio::test]
@@ -353,6 +499,7 @@ fn the_description_of_the_endpoint() {
     assert_eq!(description["x-contreforts-operations"], json!(documents));
 
     assert!(description["paths"]["/assets"]["get"].is_object());
+    assert!(description["paths"]["/catalog"]["get"].is_object());
     let post = &description["paths"]["/operations"]["post"];
     let body = &post["requestBody"]["content"]["application/json"]["schema"];
     let body = jsonschema::validator_for(body).unwrap();

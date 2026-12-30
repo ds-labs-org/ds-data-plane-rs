@@ -28,6 +28,8 @@ jsonwebtoken = { version = "12", default-features = false, features = ["rust_cry
 # The version that ds-control-plane-rs decides with.
 odrl-engine = { package = "engine", git = "https://github.com/ds-labs-org/ds-odrl-engine-rs", rev = "259958040ab2821b074663aa2ac5ca5de7e9d6e8" }
 dsp-odrl-adapter = { git = "https://github.com/ds-labs-org/ds-odrl-engine-rs", rev = "259958040ab2821b074663aa2ac5ca5de7e9d6e8", features = ["dsp-ingest"] }
+# For the tests: what is written as JSON-LD is read as RDF.
+oxjsonld = "0.2"
 redb = "5"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 schemars = "1"
