@@ -12,6 +12,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::catalog::{Catalog, document};
 use crate::memory::{Begin, Call, Running, blocking};
 use crate::operations::{Prepared, Served};
 use crate::problem::Problem;
@@ -28,6 +29,8 @@ pub struct DataPlane {
     source: Box<dyn AgreementSource>,
     policy: Box<dyn Policy>,
     memory: Arc<Memory>,
+    /// `None`: nothing is shown.
+    catalog: Option<Catalog>,
 }
 
 #[derive(Deserialize)]
@@ -50,17 +53,39 @@ pub(crate) struct Done {
 }
 
 impl DataPlane {
+    /// Its `GET /catalog` shows nothing to anyone.
     pub fn new(
         operations: Operations,
         source: impl AgreementSource,
         policy: impl Policy,
         memory: Arc<Memory>,
     ) -> Arc<Self> {
+        Self::build(operations, source, policy, memory, None)
+    }
+
+    pub fn with_catalog(
+        operations: Operations,
+        source: impl AgreementSource,
+        policy: impl Policy,
+        memory: Arc<Memory>,
+        catalog: Catalog,
+    ) -> Arc<Self> {
+        Self::build(operations, source, policy, memory, Some(catalog))
+    }
+
+    fn build(
+        operations: Operations,
+        source: impl AgreementSource,
+        policy: impl Policy,
+        memory: Arc<Memory>,
+        catalog: Option<Catalog>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             operations,
             source: Box::new(source),
             policy: Box::new(policy),
             memory,
+            catalog,
         })
     }
 
@@ -141,6 +166,12 @@ impl DataPlane {
             json!({ "asset": access.asset.id, "operations": self.documents_of(access), "events": events })
         };
         Ok(accesses.iter().map(asset).collect())
+    }
+
+    /// What the caller may see, whether or not it may use it.
+    pub(crate) async fn catalog(&self, token: Option<&str>) -> Result<Value, Problem> {
+        let listing = self.source.listing(bearer(token)?).await?;
+        Ok(document(self.catalog.as_ref(), &listing, &self.operations))
     }
 
     /// As they are served now.

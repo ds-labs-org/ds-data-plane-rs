@@ -17,6 +17,17 @@ pub trait AgreementSource: Send + Sync + 'static {
     async fn accesses_of(&self, token: &str) -> Result<Vec<Access>, Refusal> {
         Ok(vec![self.access(token).await?])
     }
+
+    /// Who asks, and what there is to show, for the catalog. Here the asset of the token: a source
+    /// whose callers can ask before they name one gives all those of the data plane, also those that
+    /// this caller has no agreement on.
+    async fn listing(&self, token: &str) -> Result<Listing, Refusal> {
+        let access = self.access(token).await?;
+        Ok(Listing {
+            caller: access.caller,
+            assets: vec![access.asset],
+        })
+    }
 }
 
 /// Decides on one call. Check 5 of *The call*, made again at every call.
@@ -33,6 +44,13 @@ pub struct Access {
     pub asset: Asset,
     /// The ODRL policy of the agreement.
     pub policy: Value,
+}
+
+/// Assets, of which [`Visibility`](crate::Visibility) says which ones `caller` is shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listing {
+    pub caller: String,
+    pub assets: Vec<Asset>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

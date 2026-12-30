@@ -187,6 +187,27 @@ async fn a_caller_lists_its_own_assets_and_no_other() {
     assert_eq!(ids(&files, engine).await, Some(vec![]));
 }
 
+/// For the catalog, which shows an asset before there is an agreement on it.
+#[tokio::test]
+async fn the_listing_token_says_who_asks_and_finds_every_asset() {
+    let case = Case::new();
+    let files = case.open_with(&content(1));
+    let list = |caller, byte| listing_token(caller, "matrix", TimeDelta::minutes(5), &key(byte));
+    let listing = async |token: String| {
+        let listing = files.listing(&token).await.ok()?;
+        let ids = listing.assets.into_iter().map(|a| a.id);
+        Some((listing.caller, ids.collect::<Vec<_>>()))
+    };
+    let both = vec!["sales".to_owned(), "support".to_owned()];
+    let agent = Some(("agent".to_owned(), both));
+    assert_eq!(listing(list("agent", AGENT).unwrap()).await, agent);
+    // The token of an asset says nothing of the others.
+    let one = Some(("agent".to_owned(), vec!["support".to_owned()]));
+    assert_eq!(listing(token("agent", "support", AGENT)).await, one);
+    assert_eq!(listing(token("agent", "sales", AGENT)).await, None);
+    assert_eq!(listing(list("engine", AGENT).unwrap()).await, None);
+}
+
 /// `sales` has no agreement here: it is checked too, and with the others.
 #[tokio::test]
 async fn the_connector_can_refuse_the_assets_of_a_file() {

@@ -20,11 +20,13 @@ const MAX_BODY: usize = 1024 * 1024;
 
 impl DataPlane {
     /// `POST /operations` is a call. `GET /operations` gives the documents of the operations that
-    /// the token opens, and `GET /assets` the assets that the caller may use.
+    /// the token opens, `GET /assets` the assets that the caller may use, and `GET /catalog` those that
+    /// it may see.
     pub fn router(self: &Arc<Self>) -> Router {
         Router::new()
             .route("/operations", post(call).get(documents))
             .route("/assets", get(assets))
+            .route("/catalog", get(catalog))
             .layer(DefaultBodyLimit::max(MAX_BODY))
             .with_state(self.clone())
     }
@@ -80,6 +82,14 @@ async fn assets(
 ) -> Result<Response, Problem> {
     let assets = data_plane.assets(bearer(&headers)).await?;
     Ok(Json(json!({ "assets": assets })).into_response())
+}
+
+async fn catalog(
+    State(data_plane): State<Arc<DataPlane>>,
+    headers: HeaderMap,
+) -> Result<Response, Problem> {
+    let catalog = data_plane.catalog(bearer(&headers)).await?;
+    Ok(Json(catalog).into_response())
 }
 
 fn bearer(headers: &HeaderMap) -> Option<&str> {

@@ -5,7 +5,8 @@
 //!
 //! - the tool is behind [`Operation`](contreforts_core::operations::Operation), registered in
 //!   [`Operations`];
-//! - who may call what comes from an [`AgreementSource`], and [`OdrlPolicy`] decides on its policy.
+//! - who may call what comes from an [`AgreementSource`], and [`OdrlPolicy`] decides on its policy;
+//! - who may see an asset before that comes from its [`Visibility`].
 //!
 //! [`Events`] goes the other way: it keeps what happens in the tool until each consumer has it.
 //!
@@ -14,6 +15,7 @@
 
 mod agreements;
 mod call;
+mod catalog;
 mod description;
 mod events;
 mod http;
@@ -23,9 +25,10 @@ mod policy;
 mod problem;
 
 pub use agreements::{
-    Access, AgreementSource, Asset, OperationRef, Policy, PolicyRequest, Refusal,
+    Access, AgreementSource, Asset, Listing, OperationRef, Policy, PolicyRequest, Refusal,
 };
 pub use call::DataPlane;
+pub use catalog::{Catalog, Shown, Visibility};
 pub use events::{
     EVENT_ACTION, EVENT_LIMIT, Events, NewEvent, NotAccepted, QueueStatus, Recipient, Subscription,
     Subscriptions,

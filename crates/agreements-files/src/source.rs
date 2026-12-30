@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use data_plane_runtime::{
-    Access, AgreementSource, Asset, Memory, Refusal, Subscription, Subscriptions,
+    Access, AgreementSource, Asset, Listing, Memory, Refusal, Subscription, Subscriptions,
 };
 use jsonwebtoken::dangerous::insecure_decode_claims;
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
@@ -267,6 +267,18 @@ impl SignedFiles {
         Ok(own)
     }
 
+    fn list(&self, token: &str, now: DateTime<Utc>) -> Result<Listing, String> {
+        let current = self.current();
+        let claims = self.claims(&current.agreements, token, now)?;
+        let caller = claims.iss.clone();
+        let assets = match claims.asset {
+            Some(_) => vec![access(&current.agreements, claims)?.asset],
+            // By their ids.
+            None => current.agreements.assets.clone(),
+        };
+        Ok(Listing { caller, assets })
+    }
+
     fn find(&self, token: &str, now: DateTime<Utc>) -> Result<Access, String> {
         let current = self.current();
         let claims = self.claims(&current.agreements, token, now)?;
@@ -297,6 +309,10 @@ impl AgreementSource for SignedFiles {
 
     async fn accesses_of(&self, token: &str) -> Result<Vec<Access>, Refusal> {
         self.find_all(token, Utc::now()).map_err(Refusal::Token)
+    }
+
+    async fn listing(&self, token: &str) -> Result<Listing, Refusal> {
+        self.list(token, Utc::now()).map_err(Refusal::Token)
     }
 }
 
@@ -385,7 +401,7 @@ pub fn caller_token(
     signed(caller, data_plane, Some(asset.into()), life, key)
 }
 
-/// The token that lists the assets of `caller`. It calls nothing. For the client of a data plane.
+/// The token that lists the assets of `caller`, and those that it may see. It calls nothing. For the client of a data plane.
 pub fn listing_token(
     caller: &str,
     data_plane: &str,
