@@ -126,7 +126,11 @@ fn a_file_is_signed_in_the_browser() {
         open(&signed, &[&Key::new(2).public(), &key.public()]).unwrap(),
         3
     );
-    let refused = open(&signed, &[&Key::new(2).public()]);
+    let refused = open(&signed, &[&Key::new(2).public()]).unwrap_err();
+    assert!(refused.to_string().contains("another key"), "{refused}");
+    // The one of a program.
+    let program = json!({ "kty": "OKP", "crv": "Ed25519", "x": Base64::encode_string(&[1; 32]) });
+    let refused = open(&signed, &[&program]);
     assert!(matches!(refused, Err(FileError::Signature)));
 }
 
@@ -136,8 +140,8 @@ fn the_signature_is_for_this_file() {
     let (one, other) = (key.sign(&content(1).to_string()), content(2).to_string());
     let mut mixed: Value = serde_json::from_str(&one).unwrap();
     mixed["payload"] = Base64::encode_string(other.as_bytes()).into();
-    let refused = open(&mixed.to_string(), &[&key.public()]);
-    assert!(matches!(refused, Err(FileError::Signature)));
+    let refused = open(&mixed.to_string(), &[&key.public()]).unwrap_err();
+    assert!(refused.to_string().contains("something else"), "{refused}");
 
     let mut unknown: Value = serde_json::from_str(&one).unwrap();
     unknown["more"] = true.into();
@@ -176,6 +180,41 @@ fn what_would_be_refused_is_not_signed() {
         let mut content = content(1);
         content[field] = value;
         assert!(challenge(&content.to_string()).is_err(), "{field}");
+    }
+}
+
+/// With the reason, or nobody finds what is wrong in the page or in the settings.
+#[test]
+fn an_approval_that_does_not_count_says_why() {
+    let (key, file) = (Key::new(1), content(1).to_string());
+    let refused = |change: fn(&mut Value), flags| {
+        let signed = key.sign_unchecked(&file, change, flags);
+        // The same reason for two keys is there once.
+        let keys = [&Key::new(2).public(), &key.public()];
+        open(&signed, &keys).unwrap_err().to_string()
+    };
+    for (why, error) in [
+        ("PIN", refused(|_| {}, 0b001)),
+        (
+            "https://example.org",
+            refused(|c| c["origin"] = "https://example.org".into(), VERIFIED),
+        ),
+        (
+            "frame",
+            refused(|c| c["crossOrigin"] = true.into(), VERIFIED),
+        ),
+    ] {
+        assert_eq!(error.matches(why).count(), 1, "{why}: {error}");
+    }
+
+    // Before the file goes anywhere, for what needs no key.
+    let good = client(&challenge(&file).unwrap());
+    for (why, client, flags) in [
+        ("PIN", &good, 0b001),
+        ("something else", &client(&[6; 32]), VERIFIED),
+    ] {
+        let error = seal(&file, key.touch(client, "approve.example.org", flags)).unwrap_err();
+        assert!(error.to_string().contains(why), "{why}: {error}");
     }
 }
 
