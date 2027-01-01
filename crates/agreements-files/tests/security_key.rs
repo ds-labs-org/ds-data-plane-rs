@@ -61,6 +61,19 @@ impl Key {
         );
         seal(file, touch).unwrap()
     }
+
+    /// For a page that does all itself, and checks nothing. The README gives it this challenge.
+    fn sign_unchecked(&self, file: &str, change: impl Fn(&mut Value), flags: u8) -> String {
+        let hash = Sha256::digest(format!("contreforts-agreements\0{file}"));
+        let mut client = client(&hash.into());
+        change(&mut client);
+        json!({
+            "typ": "contreforts-agreements",
+            "payload": Base64::encode_string(file.as_bytes()),
+            "assertion": self.touch(&client, "approve.example.org", flags),
+        })
+        .to_string()
+    }
 }
 
 /// What the browser says of the page. It adds what it wants to.
@@ -163,6 +176,41 @@ fn what_would_be_refused_is_not_signed() {
         let mut content = content(1);
         content[field] = value;
         assert!(challenge(&content.to_string()).is_err(), "{field}");
+    }
+}
+
+/// The person may have read the first one, and JSON readers keep the last one.
+#[test]
+fn a_member_that_is_there_twice_is_refused() {
+    let key = Key::new(1);
+    let asset = |settings: &str| {
+        let asset = format!(
+            r#""assets":[{{"id":"a","target":"t","operations":["matrix.notify@1"],"settings":{settings}}}]"#
+        );
+        content(1).to_string().replace(r#""assets":[]"#, &asset)
+    };
+    let good = asset(r#"{"room":1,"in":[{"room":1.5},{"room":null}]}"#);
+    assert_eq!(open(&key.sign(&good), &[&key.public()]).unwrap(), 1);
+    let unchecked = key.sign_unchecked(&good, |_| {}, VERIFIED);
+    assert_eq!(open(&unchecked, &[&key.public()]).unwrap(), 1);
+
+    for twice in [
+        r#"{"room":1,"room":2}"#,
+        r#"{"in":[{"room":1,"other":true,"room":1}]}"#,
+        // The same name, written in another way.
+        r#"{"room":1,"r\u006fom":2}"#,
+    ] {
+        let file = asset(twice);
+        let refused = challenge(&file).map(|_| ());
+        assert!(
+            matches!(&refused, Err(FileError::Content(why)) if why.contains("\"room\" is there twice")),
+            "{twice}: {refused:?}"
+        );
+        let refused = open(
+            &key.sign_unchecked(&file, |_| {}, VERIFIED),
+            &[&key.public()],
+        );
+        assert!(matches!(refused, Err(FileError::Content(_))), "{twice}");
     }
 }
 
