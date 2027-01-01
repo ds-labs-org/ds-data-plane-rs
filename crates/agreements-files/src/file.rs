@@ -25,6 +25,9 @@ pub enum FileError {
     Read(#[from] std::io::Error),
     #[error("no known key signed this file")]
     Signature,
+    /// By a security key. With the reason.
+    #[error("the approval of this file doesn't count: {0}")]
+    Approval(String),
     #[error("the content can't be read: {0}")]
     Content(String),
     #[error("it is for {0:?}, another data plane")]
@@ -414,12 +417,13 @@ fn challenge_of(payload: &[u8]) -> [u8; 32] {
     hash.chain_update(payload).finalize().into()
 }
 
-/// The signed file, from the answer of the browser to [`challenge`]. Only a data plane, which knows the
-/// keys, checks the signature.
+/// The signed file, from the answer of the browser to [`challenge`]. Refuses one for another file, or without the PIN.
+/// Only a data plane, which knows the keys, checks the signature and the page.
 #[cfg(feature = "security-key")]
 pub fn seal(file: &str, assertion: Assertion) -> Result<String, FileError> {
     use base64ct::{Base64UrlUnpadded, Encoding};
-    challenge(file)?;
+    let challenge = challenge(file)?;
+    assertion.check(&challenge).map_err(FileError::Approval)?;
     let sealed = Sealed {
         typ: TYPE.into(),
         payload: Base64UrlUnpadded::encode_string(file.as_bytes()),
@@ -438,17 +442,26 @@ fn verify_sealed(signed: &str, keys: &[SignerKey]) -> Result<Verified, FileError
     }
     let payload = Base64UrlUnpadded::decode_vec(&sealed.payload).map_err(|e| content(&e))?;
     let challenge = challenge_of(&payload);
-    let signed = |key: &SignerKey| match key {
-        SignerKey::Person(key) => key.verify(&challenge, &sealed.assertion).is_ok(),
-        SignerKey::Program(_) => false,
-    };
-    if !keys.iter().any(signed) {
-        return Err(FileError::Signature);
+    let mut refused: Vec<String> = vec![];
+    for key in keys {
+        let SignerKey::Person(key) = key else {
+            continue;
+        };
+        match key.verify(&challenge, &sealed.assertion) {
+            Ok(_) => {
+                return Ok(Verified {
+                    // The page may not have asked `challenge`, which refuses a member twice too.
+                    file: unique::from_slice(&payload).map_err(|e| content(&e))?,
+                    // Not of the signature, which is another one each time.
+                    digest: challenge,
+                });
+            }
+            Err(why) if refused.contains(&why) => {}
+            Err(why) => refused.push(why),
+        }
     }
-    Ok(Verified {
-        // The page may not have asked `challenge`, which refuses it too.
-        file: unique::from_slice(&payload).map_err(|e| content(&e))?,
-        // Not of the signature, which is another one each time.
-        digest: challenge,
+    Err(match refused.is_empty() {
+        true => FileError::Signature,
+        false => FileError::Approval(refused.join("; ")),
     })
 }

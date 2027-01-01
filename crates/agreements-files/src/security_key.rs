@@ -41,6 +41,14 @@ pub struct Assertion {
     pub signature: String,
 }
 
+/// What an assertion says. Nothing proves yet which key signed it.
+struct Claimed {
+    origin: String,
+    data: Vec<u8>,
+    client_data: Vec<u8>,
+    signature: Signature,
+}
+
 /// The browser may add others.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -93,10 +101,30 @@ impl SecurityKey {
     /// Checks that the person approved `challenge` on this page, with this key and its PIN. Returns the counter of the
     /// key, which only grows, or stays at 0 if it has none.
     pub fn verify(&self, challenge: &[u8; 32], assertion: &Assertion) -> Result<u32, String> {
+        let claimed = assertion.claimed(challenge)?;
+        if claimed.origin != self.origin {
+            return Err(format!("it was given on {:?}", claimed.origin));
+        }
+        let data = claimed.data;
+        if data[..32] != Sha256::digest(&self.rp_id)[..] {
+            return Err(format!("it isn't for {:?}", self.rp_id));
+        }
+        let signed = [data.as_slice(), &Sha256::digest(&claimed.client_data)].concat();
+        let verified = self.key.verify(&signed, &claimed.signature);
+        verified.map_err(|_| "another key signed it")?;
+        Ok(data[33..AUTHENTICATOR_DATA]
+            .iter()
+            .fold(0, |counter, byte| counter << 8 | u32::from(*byte)))
+    }
+}
+
+impl Assertion {
+    /// Checks all that needs no key: a person approved `challenge`, on a page of their own, with a PIN.
+    fn claimed(&self, challenge: &[u8; 32]) -> Result<Claimed, String> {
         let bytes = |text: &str| Base64::decode_vec(text).map_err(|e| e.to_string());
-        let data = bytes(&assertion.authenticator_data)?;
-        let client_data = bytes(&assertion.client_data)?;
-        let signature = bytes(&assertion.signature)?;
+        let data = bytes(&self.authenticator_data)?;
+        let client_data = bytes(&self.client_data)?;
+        let signature = bytes(&self.signature)?;
 
         let client: ClientData = serde_json::from_slice(&client_data).map_err(|e| e.to_string())?;
         if client.r#type != "webauthn.get" {
@@ -105,28 +133,26 @@ impl SecurityKey {
         if client.challenge != Base64::encode_string(challenge) {
             return Err("it approves something else".into());
         }
-        if client.origin != self.origin || client.cross_origin {
-            return Err(format!(
-                "it was given on {:?}, or in a frame",
-                client.origin
-            ));
+        if client.cross_origin {
+            return Err("it was given in a frame".into());
         }
-        let (head, _) = data
-            .split_at_checked(AUTHENTICATOR_DATA)
-            .ok_or("the data of the key is too short")?;
-        if head[..32] != Sha256::digest(&self.rp_id)[..] {
-            return Err(format!("it isn't for {:?}", self.rp_id));
+        if data.len() < AUTHENTICATOR_DATA {
+            return Err("the data of the key is too short".into());
         }
-        if head[32] & (PRESENT | VERIFIED) != PRESENT | VERIFIED {
+        if data[32] & (PRESENT | VERIFIED) != PRESENT | VERIFIED {
             return Err("the key asked for no PIN or fingerprint".into());
         }
-        let signed = [data.as_slice(), &Sha256::digest(&client_data)].concat();
-        let signature = Signature::from_der(&signature).map_err(|e| e.to_string())?;
-        let verified = self.key.verify(&signed, &signature);
-        verified.map_err(|_| "another key signed it")?;
-        Ok(head[33..]
-            .iter()
-            .fold(0, |counter, byte| counter << 8 | u32::from(*byte)))
+        Ok(Claimed {
+            origin: client.origin,
+            data,
+            client_data,
+            signature: Signature::from_der(&signature).map_err(|e| e.to_string())?,
+        })
+    }
+
+    /// Whether a data plane that knows the key may accept it. It doesn't say which key signed, nor on which page.
+    pub(crate) fn check(&self, challenge: &[u8; 32]) -> Result<(), String> {
+        self.claimed(challenge).map(|_| ())
     }
 }
 
