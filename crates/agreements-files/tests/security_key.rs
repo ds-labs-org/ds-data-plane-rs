@@ -276,6 +276,11 @@ fn a_touch_counts_only_as_the_person_gave_it() {
         ("another name", touch(&good, "example.org", VERIFIED)),
         ("no PIN", touch(&good, rp_id, 0b001)),
         ("nobody there", touch(&good, rp_id, 0b100)),
+        // A passkey of a phone or of a password manager: who has the account has the key.
+        ("may be copied", touch(&good, rp_id, 0b01101)),
+        ("is copied", touch(&good, rp_id, 0b11101)),
+        // The standard has no such key.
+        ("copied, and can't be", touch(&good, rp_id, 0b10101)),
         ("a registration", with("type", json!("webauthn.create"))),
         ("another page", with("origin", json!("https://example.org"))),
         ("in a frame", with("crossOrigin", json!(true))),
