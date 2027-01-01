@@ -482,3 +482,12 @@ fn the_pipeline_cannot_sign_what_would_be_refused() {
         Err(FileError::Content(_))
     ));
 }
+
+/// Or an installation would believe that its security key counts.
+#[test]
+#[cfg(not(feature = "security-key"))]
+fn a_security_key_needs_its_build_feature() {
+    let key = json!({ "kty": "EC", "crv": "P-256", "x": "", "y": "", "rpId": "", "origin": "" });
+    let refused = serde_json::from_value::<agreements_files::PipelineKey>(key).unwrap_err();
+    assert!(refused.to_string().contains("security-key"), "{refused}");
+}
