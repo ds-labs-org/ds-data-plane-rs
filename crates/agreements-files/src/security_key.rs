@@ -29,9 +29,10 @@ struct Registered {
     origin: String,
 }
 
-/// The answer of the browser, `AuthenticatorAssertionResponse`. Each part is in base64url, without padding.
+/// The answer of the browser: `response` of `PublicKeyCredential.toJSON()`. Each part is in base64url, without padding.
+/// Its other members, such as `userHandle`, aren't signed: they are ignored, and not kept.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 pub struct Assertion {
     pub authenticator_data: String,
     #[serde(rename = "clientDataJSON")]
