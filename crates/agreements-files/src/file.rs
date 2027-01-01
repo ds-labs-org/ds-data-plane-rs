@@ -11,6 +11,8 @@ use url::Url;
 
 #[cfg(feature = "security-key")]
 use crate::security_key::{Assertion, SecurityKey};
+#[cfg(feature = "security-key")]
+use crate::unique;
 
 /// In the header of the signature, so that nothing else signed with this key passes for a file.
 const TYPE: &str = "contreforts-agreements";
@@ -396,11 +398,11 @@ struct Sealed {
 }
 
 /// What a person signs to approve `file`: the hash of its bytes, after what it is, so that nothing else
-/// approved with this key passes for a file. Refuses what [`sign`] refuses.
+/// approved with this key passes for a file. Refuses what [`sign`] refuses, and a member that is there twice.
 #[cfg(feature = "security-key")]
 pub fn challenge(file: &str) -> Result<[u8; 32], FileError> {
     let content: AgreementsFile =
-        serde_json::from_str(file).map_err(|e| FileError::Content(e.to_string()))?;
+        unique::from_slice(file.as_bytes()).map_err(|e| FileError::Content(e.to_string()))?;
     let data_plane = content.proxy.clone();
     content.check(&data_plane, Utc::now())?;
     Ok(challenge_of(file.as_bytes()))
@@ -444,7 +446,8 @@ fn verify_sealed(signed: &str, keys: &[SignerKey]) -> Result<Verified, FileError
         return Err(FileError::Signature);
     }
     Ok(Verified {
-        file: serde_json::from_slice(&payload).map_err(|e| content(&e))?,
+        // The page may not have asked `challenge`, which refuses it too.
+        file: unique::from_slice(&payload).map_err(|e| content(&e))?,
         // Not of the signature, which is another one each time.
         digest: challenge,
     })

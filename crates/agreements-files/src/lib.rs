@@ -10,6 +10,8 @@ mod file;
 #[cfg(feature = "security-key")]
 pub mod security_key;
 mod source;
+#[cfg(feature = "security-key")]
+mod unique;
 
 pub use file::{
     Agreement, AgreementsFile, AssetEntry, CallerEntry, EventsEntry, FileError, PipelineKey,
