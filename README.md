@@ -153,15 +153,52 @@ sign-agreements pipeline.pem agreements.json > agreements.jws
 - **A change needs no restart** (`SignedFiles::watch`).
 - **The last number is in the memory of calls.** After a restore, `Memory::agreements_at_least` tells it
   the number of the last file signed. Otherwise an older one would pass.
-- **A person can sign a file in a browser** with a security key, such as a YubiKey, by WebAuthn: build feature
-  `security-key`, off by default. Its public key is one of `Settings::keys`, a P-256 JWK with two more members, `"rpId"` and `"origin"`: the
-  name that it was registered for, and the address of the page. The page asks for the signature of
-  `challenge(file)`, with `userVerification: "required"`, and `seal` makes the signed file. Without the feature, such a key
-  is refused in the settings.
+- **A person can sign a file in a browser** with a security key: see below.
 - **To change a key,** the settings can hold two keys of the pipeline, and the file two entries for a caller.
 
 A caller signs its own tokens with its key (`caller_token`): `iss` its name, `aud` the data plane, `asset`,
 and `exp` at most 10 minutes later.
+
+### A file signed by a person
+
+With a security key such as a YubiKey, by WebAuthn: build feature `security-key` of `agreements-files`, off by
+default. Without it, such a key is refused in the settings. The page registers the key once, for ES256:
+
+```js
+const origin = location.origin, rpId = location.hostname;
+const created = await navigator.credentials.create({ publicKey: {
+  rp: { id: rpId, name: "Agreements" },
+  user: { id: crypto.getRandomValues(new Uint8Array(16)), name: "approver", displayName: "Approver" },
+  challenge: new Uint8Array(32), // Nobody checks this answer.
+  pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+  authenticatorSelection: { authenticatorAttachment: "cross-platform", userVerification: "required" },
+} });
+const spki = created.response.getPublicKey();
+const key = await crypto.subtle.importKey("spki", spki, { name: "ECDSA", namedCurve: "P-256" }, true, ["verify"]);
+const { kty, crv, x, y } = await crypto.subtle.exportKey("jwk", key);
+const setting = { kty, crv, x, y, rpId, origin }; // One of `Settings::keys`.
+const id = created.rawId; // The page keeps it.
+```
+
+Then it has the key sign `file`, the text of the file:
+
+```js
+const signed = new TextEncoder().encode("contreforts-agreements\0" + file);
+const challenge = await crypto.subtle.digest("SHA-256", signed);
+const answer = await navigator.credentials.get({ publicKey: {
+  rpId, challenge, userVerification: "required", allowCredentials: [{ type: "public-key", id }],
+} });
+const assertion = answer.toJSON().response; // For `seal(file, assertion)`, which makes the signed file.
+```
+
+- **The key shows nothing of what it signs,** so the person trusts the page. It computes the challenge from the
+  text that it shows, as above. `challenge(file)` gives the same one, and refuses what a data plane would refuse.
+- **The exact text is signed,** so a member that is there twice is refused: the person may have read the first one,
+  and the last one would count.
+- **A passkey that an account copies to other devices is refused:** who has the account would have the key.
+- **The data plane says in its log why an approval doesn't count,** such as another page or no PIN. `seal` already
+  refuses what it can see without the key.
+- **The same file can be signed again** with the same number. The signature changes, and the content doesn't.
 
 ## Development
 
