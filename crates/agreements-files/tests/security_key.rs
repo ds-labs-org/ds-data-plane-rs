@@ -127,7 +127,10 @@ fn the_signature_is_for_this_file() {
 
 #[test]
 fn what_would_be_refused_is_not_signed() {
-    for (field, value) in [("expires", json!("2020-01-01T00:00:00Z")), ("more", json!(1))] {
+    for (field, value) in [
+        ("expires", json!("2020-01-01T00:00:00Z")),
+        ("more", json!(1)),
+    ] {
         let mut content = content(1);
         content[field] = value;
         assert!(challenge(&content.to_string()).is_err(), "{field}");
@@ -164,10 +167,7 @@ fn a_touch_counts_only_as_the_person_gave_it() {
             "another challenge",
             with("challenge", json!(Base64::encode_string(&[6; 32]))),
         ),
-        (
-            "another key",
-            Key::new(2).touch(&good, rp_id, VERIFIED),
-        ),
+        ("another key", Key::new(2).touch(&good, rp_id, VERIFIED)),
     ] {
         assert!(public.verify(&challenge, &refused).is_err(), "{why}");
     }

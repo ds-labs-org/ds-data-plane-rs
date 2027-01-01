@@ -7,13 +7,13 @@ use data_plane_runtime::{
     Access, AgreementSource, Asset, Listing, Memory, Refusal, Subscription, Subscriptions,
 };
 use jsonwebtoken::dangerous::insecure_decode_claims;
-use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
+use jsonwebtoken::{Algorithm, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::task::JoinHandle;
 
 use crate::FileError;
-use crate::file::{Agreements, PublicKey, verify};
+use crate::file::{Agreements, PipelineKey, PublicKey, SignerKey, verify};
 
 /// The longest life of a token that a caller signs, and the difference allowed between two clocks.
 const MAX_TOKEN_LIFE: TimeDelta = TimeDelta::minutes(10);
@@ -26,7 +26,7 @@ pub struct Settings {
     /// The name of this data plane, in the file and in the tokens of the callers.
     pub data_plane: String,
     /// The keys of the pipeline. Two while it changes its key.
-    pub keys: Vec<PublicKey>,
+    pub keys: Vec<PipelineKey>,
     /// The key of this data plane, Ed25519, which signs the tokens of the events that it pushes.
     /// Without it, a file with consumers of events is refused.
     pub event_key: Option<EncodingKey>,
@@ -46,7 +46,7 @@ pub struct SignedFiles {
 struct Inner {
     file: PathBuf,
     data_plane: String,
-    keys: Vec<DecodingKey>,
+    keys: Vec<SignerKey>,
     event_key: Option<EncodingKey>,
     check: Option<CheckAssets>,
     memory: Arc<Memory>,
@@ -88,8 +88,8 @@ struct Claims {
 impl SignedFiles {
     /// Reads the file. Fails if it is refused: there is no earlier one to go on with.
     pub fn open(settings: Settings, memory: Arc<Memory>) -> Result<Self, FileError> {
-        let keys = settings.keys.iter().map(PublicKey::decoding);
-        let keys: Vec<DecodingKey> = keys.collect::<Result<_, _>>().map_err(FileError::Content)?;
+        let keys = settings.keys.iter().map(PipelineKey::signer);
+        let keys: Vec<SignerKey> = keys.collect::<Result<_, _>>().map_err(FileError::Content)?;
         let events = settings.event_key.is_some();
         let current = load(
             &settings.file,
@@ -363,7 +363,7 @@ pub fn check_event_token(
 fn load(
     file: &PathBuf,
     data_plane: &str,
-    keys: &[DecodingKey],
+    keys: &[SignerKey],
     events: bool,
     check: Option<CheckAssets>,
     memory: &Memory,

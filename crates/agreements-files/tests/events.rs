@@ -132,7 +132,7 @@ impl Case {
         Settings {
             file: self.file(),
             data_plane: "matrix".into(),
-            keys: vec![public(PIPELINE)],
+            keys: vec![public(PIPELINE).into()],
             event_key: Some(key(DATA_PLANE)),
             check: None,
         }

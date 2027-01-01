@@ -7,11 +7,16 @@
 //! **A refused file doesn't replace the one in use,** which goes on until it expires.
 
 mod file;
+#[cfg(feature = "security-key")]
+pub mod security_key;
 mod source;
 
 pub use file::{
-    Agreement, AgreementsFile, AssetEntry, CallerEntry, EventsEntry, FileError, PublicKey, sign,
+    Agreement, AgreementsFile, AssetEntry, CallerEntry, EventsEntry, FileError, PipelineKey,
+    PublicKey, sign,
 };
+#[cfg(feature = "security-key")]
+pub use file::{challenge, seal};
 pub use source::{
     CheckAssets, Settings, SignedFiles, Status, caller_token, check_event_token, listing_token,
 };

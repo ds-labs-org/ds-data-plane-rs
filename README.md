@@ -153,6 +153,11 @@ sign-agreements pipeline.pem agreements.json > agreements.jws
 - **A change needs no restart** (`SignedFiles::watch`).
 - **The last number is in the memory of calls.** After a restore, `Memory::agreements_at_least` tells it
   the number of the last file signed. Otherwise an older one would pass.
+- **A person can sign a file in a browser** with a security key, such as a YubiKey, by WebAuthn: build feature
+  `security-key`, off by default. Its public key is one of `Settings::keys`, a P-256 JWK with two more members, `"rpId"` and `"origin"`: the
+  name that it was registered for, and the address of the page. The page asks for the signature of
+  `challenge(file)`, with `userVerification: "required"`, and `seal` makes the signed file. Without the feature, such a key
+  is refused in the settings.
 - **To change a key,** the settings can hold two keys of the pipeline, and the file two entries for a caller.
 
 A caller signs its own tokens with its key (`caller_token`): `iss` its name, `aud` the data plane, `asset`,
