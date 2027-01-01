@@ -6,7 +6,13 @@ use jsonwebtoken::jwk::Jwk;
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
 use url::Url;
+
+#[cfg(feature = "security-key")]
+use crate::security_key::{Assertion, SecurityKey};
+#[cfg(feature = "security-key")]
+use crate::unique;
 
 /// In the header of the signature, so that nothing else signed with this key passes for a file.
 const TYPE: &str = "contreforts-agreements";
@@ -19,6 +25,9 @@ pub enum FileError {
     Read(#[from] std::io::Error),
     #[error("no known key signed this file")]
     Signature,
+    /// By a security key. With the reason.
+    #[error("the approval of this file doesn't count: {0}")]
+    Approval(String),
     #[error("the content can't be read: {0}")]
     Content(String),
     #[error("it is for {0:?}, another data plane")]
@@ -130,6 +139,67 @@ impl PublicKey {
     }
 }
 
+/// A key that signs the files: the one of a program, or the security key of a person, who signs in a
+/// browser. As JSON, a JWK.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "Value", into = "Value")]
+pub enum PipelineKey {
+    Program(PublicKey),
+    #[cfg(feature = "security-key")]
+    Person(SecurityKey),
+}
+
+impl From<PublicKey> for PipelineKey {
+    fn from(key: PublicKey) -> Self {
+        Self::Program(key)
+    }
+}
+
+impl TryFrom<Value> for PipelineKey {
+    type Error = String;
+
+    fn try_from(key: Value) -> Result<Self, String> {
+        if key["kty"] != "EC" {
+            let key = serde_json::from_value(key).map_err(|e| e.to_string())?;
+            return Ok(Self::Program(key));
+        }
+        #[cfg(feature = "security-key")]
+        return Ok(Self::Person(
+            serde_json::from_value(key).map_err(|e| e.to_string())?,
+        ));
+        #[cfg(not(feature = "security-key"))]
+        Err("a security key signs files only with the build feature security-key".into())
+    }
+}
+
+impl From<PipelineKey> for Value {
+    fn from(key: PipelineKey) -> Self {
+        let value = match key {
+            PipelineKey::Program(key) => serde_json::to_value(key),
+            #[cfg(feature = "security-key")]
+            PipelineKey::Person(key) => serde_json::to_value(key),
+        };
+        value.expect("a key is made of texts")
+    }
+}
+
+impl PipelineKey {
+    pub(crate) fn signer(&self) -> Result<SignerKey, String> {
+        Ok(match self {
+            Self::Program(key) => SignerKey::Program(Box::new(key.decoding()?)),
+            #[cfg(feature = "security-key")]
+            Self::Person(key) => SignerKey::Person(key.clone()),
+        })
+    }
+}
+
+/// A [`PipelineKey`], ready to check signatures.
+pub(crate) enum SignerKey {
+    Program(Box<DecodingKey>),
+    #[cfg(feature = "security-key")]
+    Person(SecurityKey),
+}
+
 /// A file whose content is right, ready to answer.
 pub(crate) struct Agreements {
     pub number: u64,
@@ -142,14 +212,29 @@ pub(crate) struct Agreements {
     pub subscriptions: Vec<Subscription>,
 }
 
+/// The content of a signed file.
+pub(crate) struct Verified {
+    pub file: AgreementsFile,
+    /// The same each time that this content is signed: the number of a file is for one content.
+    pub digest: [u8; 32],
+}
+
 /// The content of a signed file, if one of `keys` signed it.
-pub(crate) fn verify(signed: &str, keys: &[DecodingKey]) -> Result<AgreementsFile, FileError> {
+pub(crate) fn verify(signed: &str, keys: &[SignerKey]) -> Result<Verified, FileError> {
+    #[cfg(feature = "security-key")]
+    if signed.starts_with('{') {
+        return verify_sealed(signed, keys);
+    }
     let mut validation = Validation::new(Algorithm::EdDSA);
     // It has dates of its own, and no claim of a JWT.
     validation.required_spec_claims.clear();
     validation.validate_exp = false;
     validation.validate_aud = false;
     for key in keys {
+        #[cfg_attr(not(feature = "security-key"), allow(irrefutable_let_patterns))]
+        let SignerKey::Program(key) = key else {
+            continue;
+        };
         // As `Value` first: a wrong content isn't a wrong signature.
         let Ok(data) = jsonwebtoken::decode::<Value>(signed, key, &validation) else {
             continue;
@@ -157,7 +242,12 @@ pub(crate) fn verify(signed: &str, keys: &[DecodingKey]) -> Result<AgreementsFil
         if data.header.typ.as_deref() != Some(TYPE) {
             return Err(FileError::Content("it isn't a file of agreements".into()));
         }
-        return serde_json::from_value(data.claims).map_err(|e| FileError::Content(e.to_string()));
+        let file = serde_json::from_value(data.claims);
+        return Ok(Verified {
+            file: file.map_err(|e| FileError::Content(e.to_string()))?,
+            // Ed25519 always gives the same signature.
+            digest: Sha256::digest(signed).into(),
+        });
     }
     Err(FileError::Signature)
 }
@@ -297,4 +387,81 @@ pub fn sign(file: &AgreementsFile, key: &EncodingKey) -> Result<String, FileErro
     let mut header = Header::new(Algorithm::EdDSA);
     header.typ = Some(TYPE.into());
     jsonwebtoken::encode(&header, file, key).map_err(|e| FileError::Content(e.to_string()))
+}
+
+/// A file signed by a security key. A JWS can't be: its signature isn't of the content alone.
+#[cfg(feature = "security-key")]
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Sealed {
+    typ: String,
+    /// The file as the person read it, in base64url.
+    payload: String,
+    assertion: Assertion,
+}
+
+/// What a person signs to approve `file`: the hash of its bytes, after what it is, so that nothing else
+/// approved with this key passes for a file. Refuses what [`sign`] refuses, and a member that is there twice.
+#[cfg(feature = "security-key")]
+pub fn challenge(file: &str) -> Result<[u8; 32], FileError> {
+    let content: AgreementsFile =
+        unique::from_slice(file.as_bytes()).map_err(|e| FileError::Content(e.to_string()))?;
+    let data_plane = content.proxy.clone();
+    content.check(&data_plane, Utc::now())?;
+    Ok(challenge_of(file.as_bytes()))
+}
+
+#[cfg(feature = "security-key")]
+fn challenge_of(payload: &[u8]) -> [u8; 32] {
+    let hash = Sha256::new().chain_update(TYPE).chain_update([0]);
+    hash.chain_update(payload).finalize().into()
+}
+
+/// The signed file, from the answer of the browser to [`challenge`]. Refuses one for another file, or without the PIN.
+/// Only a data plane, which knows the keys, checks the signature and the page.
+#[cfg(feature = "security-key")]
+pub fn seal(file: &str, assertion: Assertion) -> Result<String, FileError> {
+    use base64ct::{Base64UrlUnpadded, Encoding};
+    let challenge = challenge(file)?;
+    assertion.check(&challenge).map_err(FileError::Approval)?;
+    let sealed = Sealed {
+        typ: TYPE.into(),
+        payload: Base64UrlUnpadded::encode_string(file.as_bytes()),
+        assertion,
+    };
+    serde_json::to_string(&sealed).map_err(|e| FileError::Content(e.to_string()))
+}
+
+#[cfg(feature = "security-key")]
+fn verify_sealed(signed: &str, keys: &[SignerKey]) -> Result<Verified, FileError> {
+    use base64ct::{Base64UrlUnpadded, Encoding};
+    let content = |e: &dyn std::fmt::Display| FileError::Content(e.to_string());
+    let sealed: Sealed = serde_json::from_str(signed).map_err(|e| content(&e))?;
+    if sealed.typ != TYPE {
+        return Err(FileError::Content("it isn't a file of agreements".into()));
+    }
+    let payload = Base64UrlUnpadded::decode_vec(&sealed.payload).map_err(|e| content(&e))?;
+    let challenge = challenge_of(&payload);
+    let mut refused: Vec<String> = vec![];
+    for key in keys {
+        let SignerKey::Person(key) = key else {
+            continue;
+        };
+        match key.verify(&challenge, &sealed.assertion) {
+            Ok(_) => {
+                return Ok(Verified {
+                    // The page may not have asked `challenge`, which refuses a member twice too.
+                    file: unique::from_slice(&payload).map_err(|e| content(&e))?,
+                    // Not of the signature, which is another one each time.
+                    digest: challenge,
+                });
+            }
+            Err(why) if refused.contains(&why) => {}
+            Err(why) => refused.push(why),
+        }
+    }
+    Err(match refused.is_empty() {
+        true => FileError::Signature,
+        false => FileError::Approval(refused.join("; ")),
+    })
 }

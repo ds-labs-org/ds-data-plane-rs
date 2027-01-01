@@ -20,6 +20,7 @@ data-plane-conformance = { path = "crates/data-plane-conformance" }
 
 async-trait = "0.1"
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+base64ct = { version = "1", features = ["alloc"] }
 chacha20poly1305 = "0.11"
 chrono = { version = "0.4", features = ["serde"] }
 # Without its default features, which fetch schemas from the network and the disk.
@@ -30,6 +31,8 @@ odrl-engine = { package = "engine", git = "https://github.com/ds-labs-org/ds-odr
 dsp-odrl-adapter = { git = "https://github.com/ds-labs-org/ds-odrl-engine-rs", rev = "259958040ab2821b074663aa2ac5ca5de7e9d6e8", features = ["dsp-ingest"] }
 # For the tests: what is written as JSON-LD is read as RDF.
 oxjsonld = "0.2"
+# The version of jsonwebtoken.
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 redb = "5"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 schemars = "1"

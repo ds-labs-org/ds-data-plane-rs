@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use agreements_files::{AgreementsFile, PublicKey, Settings, SignedFiles, check_event_token, sign};
 use axum::extract::State;
@@ -132,14 +132,22 @@ impl Case {
         Settings {
             file: self.file(),
             data_plane: "matrix".into(),
-            keys: vec![public(PIPELINE)],
+            keys: vec![public(PIPELINE).into()],
             event_key: Some(key(DATA_PLANE)),
             check: None,
         }
     }
 
     fn open(&self) -> (Arc<Events>, SignedFiles, JoinHandle<()>) {
-        let memory = Memory::open(self.dir.path().join("memory"), &[1; 32]).unwrap();
+        // A delivery that was just stopped may still be writing. A real restart ends the process.
+        let end = Instant::now() + Duration::from_secs(5);
+        let memory = loop {
+            match Memory::open(self.dir.path().join("memory"), &[1; 32]) {
+                Ok(memory) => break memory,
+                Err(e) if Instant::now() > end => panic!("{e}"),
+                Err(_) => std::thread::sleep(Duration::from_millis(10)),
+            }
+        };
         let memory = Arc::new(memory);
         let files = SignedFiles::open(self.settings(), memory.clone()).unwrap();
         let events = Events::new(files.clone(), OdrlPolicy, memory).unwrap();
