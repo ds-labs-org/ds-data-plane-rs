@@ -6,6 +6,7 @@ use jsonwebtoken::jwk::Jwk;
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
 use url::Url;
 
 #[cfg(feature = "security-key")]
@@ -206,8 +207,15 @@ pub(crate) struct Agreements {
     pub subscriptions: Vec<Subscription>,
 }
 
+/// The content of a signed file.
+pub(crate) struct Verified {
+    pub file: AgreementsFile,
+    /// The same each time that this content is signed: the number of a file is for one content.
+    pub digest: [u8; 32],
+}
+
 /// The content of a signed file, if one of `keys` signed it.
-pub(crate) fn verify(signed: &str, keys: &[SignerKey]) -> Result<AgreementsFile, FileError> {
+pub(crate) fn verify(signed: &str, keys: &[SignerKey]) -> Result<Verified, FileError> {
     #[cfg(feature = "security-key")]
     if signed.starts_with('{') {
         return verify_sealed(signed, keys);
@@ -229,7 +237,12 @@ pub(crate) fn verify(signed: &str, keys: &[SignerKey]) -> Result<AgreementsFile,
         if data.header.typ.as_deref() != Some(TYPE) {
             return Err(FileError::Content("it isn't a file of agreements".into()));
         }
-        return serde_json::from_value(data.claims).map_err(|e| FileError::Content(e.to_string()));
+        let file = serde_json::from_value(data.claims);
+        return Ok(Verified {
+            file: file.map_err(|e| FileError::Content(e.to_string()))?,
+            // Ed25519 always gives the same signature.
+            digest: Sha256::digest(signed).into(),
+        });
     }
     Err(FileError::Signature)
 }
@@ -395,7 +408,6 @@ pub fn challenge(file: &str) -> Result<[u8; 32], FileError> {
 
 #[cfg(feature = "security-key")]
 fn challenge_of(payload: &[u8]) -> [u8; 32] {
-    use sha2::{Digest, Sha256};
     let hash = Sha256::new().chain_update(TYPE).chain_update([0]);
     hash.chain_update(payload).finalize().into()
 }
@@ -415,7 +427,7 @@ pub fn seal(file: &str, assertion: Assertion) -> Result<String, FileError> {
 }
 
 #[cfg(feature = "security-key")]
-fn verify_sealed(signed: &str, keys: &[SignerKey]) -> Result<AgreementsFile, FileError> {
+fn verify_sealed(signed: &str, keys: &[SignerKey]) -> Result<Verified, FileError> {
     use base64ct::{Base64UrlUnpadded, Encoding};
     let content = |e: &dyn std::fmt::Display| FileError::Content(e.to_string());
     let sealed: Sealed = serde_json::from_str(signed).map_err(|e| content(&e))?;
@@ -431,5 +443,9 @@ fn verify_sealed(signed: &str, keys: &[SignerKey]) -> Result<AgreementsFile, Fil
     if !keys.iter().any(signed) {
         return Err(FileError::Signature);
     }
-    serde_json::from_slice(&payload).map_err(|e| content(&e))
+    Ok(Verified {
+        file: serde_json::from_slice(&payload).map_err(|e| content(&e))?,
+        // Not of the signature, which is another one each time.
+        digest: challenge,
+    })
 }

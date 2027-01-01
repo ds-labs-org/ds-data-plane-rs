@@ -375,7 +375,8 @@ fn load(
     if known == Some(digest) {
         return Ok(None);
     }
-    let agreements = verify(signed, keys)?.check(data_plane, Utc::now())?;
+    let verified = verify(signed, keys)?;
+    let agreements = verified.file.check(data_plane, Utc::now())?;
     if !events && !agreements.subscriptions.is_empty() {
         let missing = "it has consumers of events, and this data plane no key to sign them with";
         return Err(FileError::Content(missing.into()));
@@ -384,7 +385,7 @@ fn load(
         check(&agreements.assets).map_err(FileError::Content)?;
     }
     // Last: a file refused for another reason doesn't use its number.
-    if !memory.accept_agreements(agreements.number, &digest)? {
+    if !memory.accept_agreements(agreements.number, &verified.digest)? {
         return Err(FileError::Number(agreements.number));
     }
     Ok(Some(Current { digest, agreements }))
