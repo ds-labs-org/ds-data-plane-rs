@@ -2,7 +2,9 @@
 //! says: https://www.w3.org/TR/webauthn-3/#sctn-op-get-assertion.
 #![cfg(feature = "security-key")]
 
+use std::cell::Cell;
 use std::fs;
+use std::path::Path;
 use std::sync::Arc;
 
 use agreements_files::security_key::{Assertion, SecurityKey};
@@ -18,11 +20,12 @@ const ORIGIN: &str = "https://approve.example.org";
 /// The person is there, and gave the PIN.
 const VERIFIED: u8 = 0b101;
 
-struct Key(SigningKey);
+/// With its counter, so that it never signs the same thing twice.
+struct Key(SigningKey, Cell<u32>);
 
 impl Key {
     fn new(byte: u8) -> Self {
-        Self(SigningKey::from_slice(&[byte; 32]).unwrap())
+        Self(SigningKey::from_slice(&[byte; 32]).unwrap(), Cell::new(7))
     }
 
     fn public(&self) -> Value {
@@ -39,7 +42,7 @@ impl Key {
         let client = client.to_string();
         let mut data = Sha256::digest(rp_id).to_vec();
         data.push(flags);
-        data.extend(7u32.to_be_bytes());
+        data.extend(self.1.replace(self.1.get() + 1).to_be_bytes());
         let signed = [data.as_slice(), &Sha256::digest(&client)].concat();
         let signature: Signature = self.0.sign(&signed);
         serde_json::from_value(json!({
@@ -78,7 +81,12 @@ fn content(number: u64) -> Value {
 
 fn open(signed: &str, keys: &[&Value]) -> Result<u64, FileError> {
     let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("agreements");
+    Ok(open_in(dir.path(), signed, keys)?.status().number)
+}
+
+/// As a data plane that starts, with its memory in `dir`.
+fn open_in(dir: &Path, signed: &str, keys: &[&Value]) -> Result<SignedFiles, FileError> {
+    let file = dir.join("agreements");
     fs::write(&file, signed).unwrap();
     let keys = keys
         .iter()
@@ -90,10 +98,8 @@ fn open(signed: &str, keys: &[&Value]) -> Result<u64, FileError> {
         event_key: None,
         check: None,
     };
-    let memory = Memory::open(dir.path().join("memory"), &[1; 32]).unwrap();
-    Ok(SignedFiles::open(settings, Arc::new(memory))?
-        .status()
-        .number)
+    let memory = Memory::open(dir.join("memory"), &[1; 32]).unwrap();
+    SignedFiles::open(settings, Arc::new(memory))
 }
 
 #[test]
@@ -123,6 +129,29 @@ fn the_signature_is_for_this_file() {
     let mut unknown: Value = serde_json::from_str(&one).unwrap();
     unknown["more"] = true.into();
     assert!(open(&unknown.to_string(), &[&key.public()]).is_err());
+}
+
+/// A security key never gives the same signature twice, unlike Ed25519.
+#[test]
+fn a_file_can_be_signed_again() {
+    let (key, dir) = (Key::new(1), tempfile::tempdir().unwrap());
+    let file = content(5).to_string();
+    let (one, again) = (key.sign(&file), key.sign(&file));
+    assert_ne!(one, again);
+    let files = open_in(dir.path(), &one, &[&key.public()]).unwrap();
+    fs::write(dir.path().join("agreements"), &again).unwrap();
+    files.reload().unwrap();
+    drop(files);
+    // After a restart too, and when a tool has written the JSON in its own way.
+    let pretty = format!("{:#}", serde_json::from_str::<Value>(&again).unwrap());
+    for same in [&one, &again, &pretty] {
+        open_in(dir.path(), same, &[&key.public()]).unwrap();
+    }
+
+    let mut other = content(5);
+    other["expires"] = json!(Utc::now() + TimeDelta::days(60));
+    let refused = open_in(dir.path(), &key.sign(&other.to_string()), &[&key.public()]);
+    assert!(matches!(refused, Err(FileError::Number(5))));
 }
 
 #[test]
