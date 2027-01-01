@@ -202,6 +202,34 @@ fn a_touch_counts_only_as_the_person_gave_it() {
     }
 }
 
+/// `response` of `PublicKeyCredential.toJSON()` in Chrome 159, with the virtual security key of its developer tools. The
+/// key is a resident one, so the browser also gives the handle of its user.
+#[test]
+fn the_answer_of_a_browser_is_read_as_it_is() {
+    let key: SecurityKey = serde_json::from_value(json!({
+        "kty": "EC", "crv": "P-256",
+        "x": "YQIr5edWyD3_25sbgMwCN3GpPDqJb6CcVUXwL-tuSlc",
+        "y": "gnYvJrC9nRKJVtZC0KPG4TNoqkYiXkfrBs7-mu3Y94w",
+        "rpId": "localhost", "origin": "http://localhost:33227",
+    }))
+    .unwrap();
+    let client = concat!(
+        r#"{"type":"webauthn.get","challenge":"Q7M6CDdLDJp_iYFls1NTcByEpFufsLvaKrpAt7WB2vk","#,
+        r#""origin":"http://localhost:33227","crossOrigin":false,"other_keys_can_be_added_here":"#,
+        r#""do not compare clientDataJSON against a template. See https://goo.gl/yabPex"}"#,
+    );
+    let answer = json!({
+        "authenticatorData": "SZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2MFAAAAAg",
+        "clientDataJSON": Base64::encode_string(client.as_bytes()),
+        "signature": "MEUCIB95l4w3XSjyFQrh-QqFyriEqGhT75sTQAgYTpS99cgsAiEAyuQvPi0F_73VN9XQXemk0mthPTsTcuYmS0G7szJcJcY",
+        "userHandle": "AQID",
+    });
+    let assertion: Assertion = serde_json::from_value(answer).unwrap();
+    let challenge = Base64::decode_vec("Q7M6CDdLDJp_iYFls1NTcByEpFufsLvaKrpAt7WB2vk").unwrap();
+    let challenge: [u8; 32] = challenge.try_into().unwrap();
+    assert_eq!(key.verify(&challenge, &assertion), Ok(2));
+}
+
 #[test]
 fn a_wrong_key_is_refused_in_the_settings() {
     let wrong = |field: &str, value: Value| {
