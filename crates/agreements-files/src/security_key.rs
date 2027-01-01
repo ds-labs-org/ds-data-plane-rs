@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use url::Url;
 
-/// A key registered for a page (ES256). As JSON, a JWK with `rpId` and `origin`.
+/// A key registered for a page (ES256), which never leaves its device. As JSON, a JWK with `rpId` and `origin`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "Registered", into = "Registered")]
 pub struct SecurityKey {
@@ -65,6 +65,8 @@ const AUTHENTICATOR_DATA: usize = 32 + 1 + 4;
 const PRESENT: u8 = 1;
 /// By a PIN or a fingerprint.
 const VERIFIED: u8 = 1 << 2;
+/// The key may be copied to other devices by an account, or it is: a passkey, not a security key.
+const COPIED: u8 = 1 << 3 | 1 << 4;
 
 impl SecurityKey {
     /// `x` and `y` in base64url. `origin` is the address of the page, without a path, on the host `rp_id` or below it.
@@ -141,6 +143,9 @@ impl Assertion {
         }
         if data[32] & (PRESENT | VERIFIED) != PRESENT | VERIFIED {
             return Err("the key asked for no PIN or fingerprint".into());
+        }
+        if data[32] & COPIED != 0 {
+            return Err("the key may be copied to other devices: it isn't a security key".into());
         }
         Ok(Claimed {
             origin: client.origin,
